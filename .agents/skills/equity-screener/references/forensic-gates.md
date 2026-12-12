@@ -14,19 +14,19 @@ Single forensic metrics produce false positives during M&A years or business-mod
 
 | Signal | Red-Flag Cutoff | Archetype Exemptions |
 | :--- | :--- | :--- |
-| **Beneish M-Score** (8-var / 5-var) | `M > -1.78` | Financials, REITs, SaaS, Platforms, Clinical Biotech |
-| **Dechow F-Score** (Model 1 AAER Logit) | `F > 1.85` | Financials, REITs, Clinical Biotech |
-| **Montier C-Score** (6 flags, 2% deadband) | `C ≥ 5` | Financials, REITs, SaaS, Platforms, Clinical Biotech |
-| **Hirshleifer NOA Bloat** (`NOA / Lagged TA`) | `> 0.85` | Financials, REITs, Clinical Biotech |
-| **Sloan Cash-Flow Accruals** (`(NI−CFO)/AvgTA`) | `> 0.10` | Financials, REITs, Clinical Biotech |
-| **3Y Operating Cash Conversion** (`CFO / NI`) | `< 0.70x` | Financials, REITs, Utilities, Clinical Biotech |
-| **Phantom FCF / SBC Trap** | `SBC/Rev > 15%` AND `FCF − SBC < 0` | None *(critical Tech/SaaS gate)* |
+| **Beneish M-Score** (8-var / 5-var) | `M > -1.78` | Balance-Sheet Financials, mREITs, Equity REITs, SaaS/Platforms/E-Commerce/Streaming, Fintech/Exchanges, Managed Care, Clinical Biotech |
+| **Dechow F-Score** (Model 1 AAER Logit) | `F > 1.85` | Balance-Sheet Financials, mREITs, Equity REITs, Clinical Biotech |
+| **Montier C-Score** (6 flags, 2% deadband) | `C ≥ 5` | Balance-Sheet Financials, mREITs, Equity REITs, SaaS/Platforms/E-Commerce/Streaming, Fintech/Exchanges, IT Services, Managed Care, Clinical Biotech |
+| **Hirshleifer NOA Bloat** (`NOA / Lagged TA`) | `> 0.85` | Balance-Sheet Financials, mREITs, Equity REITs, Clinical Biotech |
+| **Sloan Cash-Flow Accruals** (`(NI−CFO)/AvgTA`) | `> 0.10` | Balance-Sheet Financials, mREITs, Equity REITs, Clinical Biotech |
+| **3Y Operating Cash Conversion** (`CFO / NI`) | `< 0.70x` | Balance-Sheet Financials, mREITs, Equity REITs, Regulated Utilities, Clinical Biotech |
+| **Phantom FCF / SBC Trap** | `SBC/Rev > 15%` AND `FCF − SBC < 0` | None *(critical Tech/SaaS/Platform gate)* |
 | **Annual Share Dilution** | `Diluted Share Growth > 5%/yr` | Clinical Biotech |
 | **Serial Acquirer Roll-Up** | `Asset Growth > 30%` AND `GW+Intang / Equity > 1.0x` | None |
-| **Altman Z / Z''** | `Z < 1.81` (mfg) / `Z'' < 1.10` (non-mfg) | Financials, REITs, Utilities, SaaS/Platforms, Negative-WC & Buyback Franchisors |
-| **Ohlson O-Score** (FRED `GNPDEF` 1968=100) | `P > 50%` | Financials, REITs, Utilities, Negative-Book Franchisors |
-| **Bharath-Shumway Naive Merton DD** | `DD < 1.5` | Banks, Consumer Finance, Insurance, Capital Markets |
-| **CHS 12M Hybrid Failure Hazard** | `P > 1.5%` | Financials, Clinical Biotech |
+| **Altman Z / Z''** | `Z < 1.81` (mfg) / `Z'' < 1.10` (non-mfg) | Balance-Sheet Financials, REITs, Utilities, Midstream, SaaS/Platforms/E-Commerce, Managed Care/Providers, Grocery Clubs, Negative-WC & Buyback Franchisors |
+| **Ohlson O-Score** (FRED `GNPDEF` 1968=100) | `P > 50%` | Balance-Sheet Financials, REITs, Regulated Utilities, Negative-Book Buyback Franchisors |
+| **Bharath-Shumway Naive Merton DD** | `DD < 1.5` | Banks, Consumer Finance, Insurance, Capital Markets/Asset Managers, Mortgage REITs |
+| **CHS 12M Hybrid Failure Hazard** | `P > 1.5%` | Balance-Sheet Financials, Mortgage REITs, Clinical Biotech |
 | **Pass-2 EDGAR `Lazy Prices` 10-K Diff** | Item 1A Cosine Similarity `< 0.75` | Non-US issuers (`edgar_applicable: false`) |
 | **Pass-2 EDGAR Audit / Filing Alerts** | `8-K Item 4.01` auditor change or `NT 10-K/10-Q` late filing | Non-US issuers |
 

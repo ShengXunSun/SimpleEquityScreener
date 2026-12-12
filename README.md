@@ -1,6 +1,6 @@
 # SimpleEquityScreener
 
-A modular, deterministic **4-layer, 20-archetype, multi-playbook institutional stock screener** and **AI agent skill** built entirely on **100% free open public data** (`yfinance`, `SEC EDGAR`, `FDIC BankFind API`, and `FRED`).
+A modular, deterministic **4-layer, 51-archetype, multi-playbook institutional stock screener** and **AI agent skill** built entirely on **100% free open public data** (`yfinance`, `SEC EDGAR`, `FDIC BankFind API`, and `FRED`).
 
 Instead of ranking every stock with a single generic formula, `SimpleEquityScreener` implements Wall Street's multi-stage funnel: routing each ticker to its proper sub-sector economics first, applying archetype-aware forensic accounting and distress kill-switches, and combining multiple institutional screening playbooks to **filter and rank jointly**.
 
@@ -20,9 +20,10 @@ Universe (--tickers / --universe)
 └─────────────────────────────────┬────────────────────────────────────┘
                                   ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│ LAYER 4 (Backbone): 20 Detailed Sub-Sector Archetypes                │
-│ • Splits Financials into 5 archetypes (Banks ≠ Visa/Exchanges!)      │
-│ • Splits Materials (Specialty vs Mining) & Biotech (Clinical vs Comm)│
+│ LAYER 4 (Backbone): 51 Exhaustive Sub-Sector Archetypes              │
+│ • Covers all 11 GICS sectors, 25 industry groups & ~145 industries   │
+│ • 11 data-driven sector families (Banks ≠ Visa ≠ mREITs ≠ Equity REIT│
+│   ≠ Midstream ≠ Managed Care ≠ Clinical Biotech ≠ Regulated Utils)   │
 │ • Hierarchical peer neutralization: Archetype → GICS → Universe      │
 └──────────────────┬───────────────────────────────┬───────────────────┘
                    ▼                               ▼
@@ -76,7 +77,7 @@ $env:SEC_EDGAR_USER_AGENT = "MyResearchApp/1.0 (contact@example.com)"
 
 ### 2. Run Your First Screen
 
-Run a built-in preset across the included 24-stock global cross-archetype sample universe:
+Run a built-in preset across the included 40-stock global cross-archetype sample universe:
 ```bash
 uv run python .agents/skills/equity-screener/scripts/run_screen.py \
   --universe examples/sample_universe.json \
@@ -154,22 +155,25 @@ To build custom multi-playbook combos without stacking redundant signals, pick *
 
 ---
 
-## Detailed 20-Archetype Sector Router (Layer 4)
+## Exhaustive 51-Archetype Sector Router (Layer 4)
 
-Generic ratios (`EV/EBITDA`, `Net Debt/EBITDA`, `Altman Z-Score`, `Beneish M-Score`, trailing `P/E`) break across specialized industries. Layer 4 routes every stock into one of **20 detailed archetypes** governing both its forensic exemptions and its scoring formulas:
+Generic ratios (`EV/EBITDA`, `Net Debt/EBITDA`, `Altman Z-Score`, `Beneish M-Score`, trailing `P/E`) break across specialized industries. Layer 4 maps every global stock across **all 11 GICS sectors, 25 GICS industry groups, and ~145 Yahoo Finance industries** into **51 mutually exclusive, collectively exhaustive `archetype_id` buckets** powered by 11 data-driven `sector_family` adapters (full per-archetype spec in [`references/sector-adapters.md`](.agents/skills/equity-screener/references/sector-adapters.md)):
 
-| Parent GICS Sector | Detailed `archetype_id` Buckets | Key Sector-Specific Adjustments |
+| Parent GICS Sector | Detailed `archetype_id` Buckets (51 Total) | Key Sector-Specific Adjustments |
 | :--- | :--- | :--- |
-| **Financials (5)** | `banks_depository`, `consumer_finance`, `insurance`, `capital_markets_brokers`, **`fintech_exchanges_info`** | Banks/Insurers use `P/TBV vs ROTCE` / `P/B vs ROE` OLS + FDIC `CET1/NIM/NPLs` & exempt industrial leverage; **Payments/Exchanges/Ratings (`V`, `MA`, `CME`, `SPGI`, `0388.HK`) are NOT leverage-exempt** and score as asset-light compounders. |
-| **Technology (3)** | `saas_cloud_software`, `semis_wfe`, `tech_hardware_it` | SaaS enforces `SBC/Rev` + `True FCF ex-SBC` & `Rule of X`; Semis/WFE use **Mid-Cycle `EBIT/EV`**, `3Y CAGR`, `DSI` inventory inflection & peak-margin alerts; Hardware flags inorganic M&A asset spikes. |
-| **Comm. Services (2)** | `digital_platforms_media`, `telecom_cable` | Platforms score on `True FCF ex-SBC`, `GP/A`, `Rule of X`; Telecom allows `ND/EBITDA <= 4.5x` and checks FCF dividend coverage. |
-| **Health Care (2)** | `biotech_clinical`, `pharma_medtech_hc` | Pre-profit / heavy-R&D clinical biotech switches to **Cash Runway >= 6Q** hard kill & `Net Cash / MCap`; profitable biotech/pharma/medtech run full corporate ROIC & forensic checks. |
-| **Materials (2)** | `materials_specialty`, `materials_mining_cyclical` | Industrial gases/coatings (`LIN`, `SHW`) score as compounders; miners (`FCX`, `NEM`) use mid-cycle `EV/EBITDA`, `P/TBV`, and cost-curve gross margin. |
-| **Real Estate (1)** | `reits` | `FFO/AFFO` proxy, Implied Cap Rate, `ND/EBITDA <= 6.5x`, exempt from GAAP `P/E` & `Altman Z`. |
-| **Energy (1)** | `energy_oil_gas` | Mid-cycle `EV/CFO` (DACF proxy) & `EV/EBITDA`, 3-pillar Shareholder Yield, CapEx discipline. |
-| **Industrials (1)** | `industrials_aero_transport` | Full forensic suite (`Beneish M`, `Dechow F`, `Montier C`, `Altman Z`, `NOA`, `CHS`) + `ROIC/ROIIC`. |
-| **Consumer (2)** | `consumer_disc_retail_auto`, `consumer_staples` | Inventory/DIO bloat alerts vs sales; negative-WC / buyback-negative-equity exemptions for franchisors & club retailers. |
-| **Utilities (1)** | `utilities_power` | Exempt from `FCF > 0` during grid CapEx cycles; allows `ND/EBITDA <= 6.5x`, scores `Fwd P/E vs ROE` & low-vol stability. |
+| **Financials (7)** | `banks_depository`, `consumer_finance`, `insurance_pc_re`, `insurance_life_health`, `capital_markets_ib_brokers`, `asset_wealth_managers`, **`fintech_exchanges_info`** | Banks/Lenders use `P/TBV vs ROTCE` OLS + FDIC `CET1/NIM/NPLs`; P&C vs Life Insurance split on `P/B vs ROE` & BVPS growth; Investment Banks/Brokers split from Asset/Wealth Managers; **Payments/Exchanges/Ratings/Insurance Brokers (`V`, `MA`, `CME`, `SPGI`, `0388.HK`, `MMC`) are NOT leverage-exempt** and score as asset-light compounders. |
+| **Real Estate (5)** | `reits_infra_digital`, `reits_residential_healthcare`, `reits_retail_office_specialty`, **`reits_mortgage`**, **`real_estate_services_dev`** | Equity REITs split into Digital/Logistics (`≤6.5x`), Residential/Healthcare (`≤6.5x`), and Retail/Office/Specialty (`≤7.0x`) on `FFO/AFFO` proxy & Implied Cap Rate; **mREITs (`NLY`, `AGNC`) route as levered spread lenders** (`P/TBV vs ROTCE`, bank exemptions); Brokerage/Developers (`CBRE`, `1109.HK`) run full corporate forensics (`≤4.5x`). |
+| **Information Technology (6)** | `saas_cloud_software`, `semis_design_fabless`, `semis_equipment_wfe`, `tech_hardware_components`, `it_services_consulting`, `cleantech_solar_energy_tech` | SaaS enforces `SBC/Rev` + `True FCF ex-SBC` & `Rule of X`; Fabless/Foundry/Memory Semis, WFE Equipment, and Solar/CleanTech use **Mid-Cycle `EBIT/EV`**, `DSI` inventory inflection (`>10%` glut alert) & peak-margin guards; IT Services exempts inventory-driven `Montier C`; Hardware flags M&A asset spikes. |
+| **Comm. Services (3)** | `digital_platforms_ads`, `streaming_gaming_media`, `telecom_cable` | Ad/Social Platforms & Streaming/Gaming enforce `True FCF ex-SBC`, `GP/A`, and `Rule of X` with negative-WC exemptions; Telecom/Cable raises `ND/EBITDA` ceiling to **`4.5x`** (`ICR ≥ 2.5x`) and checks FCF dividend coverage. |
+| **Health Care (5)** | `biotech_clinical`, `pharma_large_commercial`, `medtech_life_science_tools`, **`managed_care_health_insurers`**, `healthcare_providers_dist` | Pre-profit / `R&D/Sales > 35%` clinical biotech switches to **Cash Runway ≥ 6Q** hard kill & `Net Cash/MCap`; Commercial Pharma & MedTech/Tools run full ROIC + goodwill checks; **Managed Care (`UNH`, `ELV`, `CVS`) gets a dedicated high-turnover/thin-margin ROE & FCF compounder branch** (preventing false rejections on 3–6% op margins); Hospitals/Distributors allow `ND/EBITDA ≤ 4.5x`. |
+| **Energy (4)** | `energy_integrated_ep`, **`energy_midstream_pipelines`**, `energy_refining_downstream`, `energy_services_equipment` | Integrated/E&P uses Mid-Cycle `EV/CFO` (DACF proxy) & `≤3.5x`; **Fee-based Midstream/LNG (`EPD`, `WMB`, `LNG`) scores on `EV/EBITDA` & FCF yield with `ND/EBITDA ≤ 5.0x`**; Refining & Oilfield Services use mid-cycle valuation + peak-cycle guards. |
+| **Materials (4)** | `materials_specialty_gases`, `materials_metals_mining`, `materials_precious_metals`, `materials_aggregates_packaging` | Industrial Gases/Coatings (`LIN`, `SHW`) score as quality compounders; Base Metals/Steel/Miners, Gold/Silver/Royalties (`NEM`, `WPM`), and Aggregates/Packaging/Ag Inputs (`VMC`, `PKG`, `NTR`) use mid-cycle `EV/EBITDA`/`EV/CFO` & peer-relative cost-curve gross margins. |
+| **Industrials (6)** | `industrials_aero_defense`, `industrials_machinery_electrical`, `industrials_rail_truck_logistics`, `industrials_airlines_shipping`, `industrials_b2b_services_dist`, `industrials_engineering_const` | Splits long-cycle Aero/Defense, Heavy Machinery/Grid, Railroads/Freight (`≤4.0x`), cyclical Airlines/Shipping (`Mid-Cycle EBIT/EV`, `≤4.5x`), route-density B2B Services (`ADP`, `CTAS`, `WM`), and EPC Contracting (`PWR`, strict receivables/accrual checks). |
+| **Consumer Disc. (6)** | `ecommerce_travel_mobility`, `retail_specialty_offprice`, `apparel_luxury_brands`, `restaurants_hospitality_leisure`, `autos_ev_components`, `homebuilders_durables` | Marketplaces/OTAs (`AMZN`, `MELI`, `BKNG`, `UBER`, `9988.HK`) score on `True FCF ex-SBC` & `Rule of X`; Specialty Retail, Apparel/Luxury (`NKE`, `2020.HK`), and Franchisors/Hotels/Cruises (`MCD`, `MAR`, `RCL`) apply `DIO` inventory alerts & buyback negative-equity exemptions; Autos/EV & Homebuilders use mid-cycle valuation + inventory checks. |
+| **Consumer Staples (3)** | `staples_branded_cpg`, **`staples_grocery_club_retail`**, `staples_agribusiness_dist` | Branded CPG (`PG`, `KO`, `9633.HK`) scores on GM stability, `FCF/NI ≥ 90%`, and dividend growth; Warehouse Clubs/Grocers (`COST`, `WMT`) and Food Distributors/Ag (`SYY`, `ADM`) use `thin_margin_high_turnover` & negative-WC adapters. |
+| **Utilities (2)** | `utilities_regulated`, **`utilities_ipp_nuclear_renewables`** | Regulated Utilities (`NEE`, `SO`, `DUK`) exempt `FCF > 0` & allow `ND/EBITDA ≤ 6.5x` (`ICR ≥ 2.0x`); **Merchant IPPs / Nuclear / Renewables (`CEG`, `VST`, `NRG`) retain `FCF > 0`, tighten leverage to `≤ 5.0x` (`ICR ≥ 2.5x`), and score on `EV/EBITDA` & FCF yield**. |
+
+*Small watchlist? No problem:* Hierarchical peer neutralization falls back cleanly (`archetype` if `≥ 8` peers → `gics_sector` if `≥ 5` peers → `universe`), while Layer 2 forensic exemptions and Layer 3 formulas remain 100% archetype-specific at any universe size.
 
 ---
 
@@ -221,7 +225,7 @@ To upgrade later without changing any forensic, sector, or playbook logic, subcl
 
 ## Running Tests & Research Reference
 
-Run the deterministic offline unit test suite (`13` tests covering all 20 archetypes, forensic cutoffs, Reverse-DCF bisection, Piotroski/Mohanram scoring, and all 4 fusion modes):
+Run the deterministic offline unit test suite (`15` tests covering exhaustive routing of all 51 archetypes, sector-specific overrides, forensic cutoffs, Reverse-DCF bisection, Piotroski/Mohanram scoring, and all 4 fusion modes):
 ```bash
 uv run python -m unittest discover -s ".agents/skills/equity-screener/scripts/tests" -v
 ```

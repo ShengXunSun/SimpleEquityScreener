@@ -266,7 +266,7 @@ def enrich_cross_sectional_primitives(
 
     for idx, row in out.iterrows():
         cfg = ARCHETYPES[str(row["archetype_id"])]
-        if cfg.archetype_id in ("banks_depository", "consumer_finance", "insurance", "reits", "biotech_clinical"):
+        if cfg.sector_family in ("bank_lender", "insurance", "reit_equity", "reit_mortgage", "clinical_biotech"):
             g_scores.append(None)
             continue
         pts = 0
@@ -315,8 +315,9 @@ def enrich_cross_sectional_primitives(
 
     # 4. Damodaran / Wilcox Cross-Sectional OLS Valuation Residual (positive = CHEAP vs fundamentals)
     resid_col = pd.Series(np.nan, index=out.index, dtype=float)
-    fin_mask = out["archetype_id"].isin(["banks_depository", "consumer_finance", "insurance", "capital_markets_brokers"])
-    corp_mask = ~fin_mask & (out["archetype_id"] != "biotech_clinical")
+    fam_series = out["archetype_id"].map(lambda aid: ARCHETYPES[str(aid)].sector_family)
+    fin_mask = fam_series.isin(["bank_lender", "insurance", "cap_markets_asset_mgmt", "reit_mortgage"])
+    corp_mask = ~fin_mask & (fam_series != "clinical_biotech")
 
     def _fit_ols_residual(sub_idx: pd.Index, y_col: str, x_cols: list[str], log_y: bool = True) -> None:
         sub = out.loc[sub_idx, [y_col] + x_cols].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
@@ -414,24 +415,25 @@ def run_playbook_compounder(df: pd.DataFrame) -> PlaybookOutput:
 
     for idx, r in work.iterrows():
         t = str(r["ticker"])
-        arch = str(r["archetype_id"])
+        cfg = ARCHETYPES[str(r["archetype_id"])]
+        fam = cfg.sector_family
         fail_r: list[str] = []
 
-        if arch in ("banks_depository", "consumer_finance", "insurance", "capital_markets_brokers"):
+        if fam in ("bank_lender", "insurance", "cap_markets_asset_mgmt", "reit_mortgage"):
             ret = r.get("rotce") if pd.notna(r.get("rotce")) else r.get("roe")
-            marg = (-r.get("efficiency_ratio")) if (arch == "banks_depository" and pd.notna(r.get("efficiency_ratio"))) else r.get("operating_margin")
+            marg = (-r.get("efficiency_ratio")) if (fam in ("bank_lender", "reit_mortgage") and pd.notna(r.get("efficiency_ratio"))) else r.get("operating_margin")
             conv = r.get("roe")
             vdisc = r.get("damodaran_rich_cheap_resid")
-            if pd.isna(ret) or float(ret) < 0.11:
+            if pd.isna(ret) or float(ret) < 0.10:
                 fail_r.append(f"low_rotce_roe ({ret:.1%})" if pd.notna(ret) else "missing_rotce_roe")
-        elif arch == "reits":
+        elif fam == "reit_equity":
             ret = r.get("reit_implied_cap_rate")
             marg = r.get("operating_margin")
             conv = (-r.get("reit_affo_payout")) if pd.notna(r.get("reit_affo_payout")) else None
             vdisc = r.get("reit_affo_yield")
             if pd.notna(r.get("reit_affo_payout")) and float(r["reit_affo_payout"]) > 0.95:
                 fail_r.append(f"high_affo_payout ({r['reit_affo_payout']:.0%})")
-        elif arch == "biotech_clinical":
+        elif fam == "clinical_biotech":
             # Pre-profit clinical biotechs are real-option catalyst plays, not mature quality compounders;
             # keep metrics on comparable [0,1] scale so runway quarters never create +3σ universe outliers.
             runway_q = r.get("cash_runway_quarters")
@@ -440,9 +442,17 @@ def run_playbook_compounder(df: pd.DataFrame) -> PlaybookOutput:
             conv = min(1.0, float(runway_q) / 16.0) if pd.notna(runway_q) else None
             vdisc = r.get("net_cash_to_mcap")
             fail_r.append("pre_profit_clinical_biotech_not_compounder")
+        elif fam == "managed_care":
+            # Managed care plans run structurally thin 3-6% margins with high ROE and strong cash conversion
+            ret = r.get("roe") if pd.notna(r.get("roe")) else r.get("roic")
+            marg = r.get("operating_margin")
+            conv = r.get("fcf_to_ni_3y") if pd.notna(r.get("fcf_to_ni_3y")) else r.get("cfo_to_ni_3y")
+            vdisc = r.get("expectations_gap")
+            if pd.isna(ret) or float(ret) < 0.12:
+                fail_r.append(f"managed_care_roe_below_12pct ({ret:.1%})" if pd.notna(ret) else "missing_roe")
         else:
             ret = r.get("roic")
-            marg = r.get("gross_margin")
+            marg = r.get("operating_margin") if cfg.thin_margin_high_turnover else r.get("gross_margin")
             conv = r.get("fcf_to_ni_3y") if pd.notna(r.get("fcf_to_ni_3y")) else r.get("cfo_to_ni_3y")
             vdisc = r.get("expectations_gap")
             if pd.isna(ret) or float(ret) < 0.12:
@@ -503,19 +513,18 @@ def run_playbook_deep_value(df: pd.DataFrame) -> PlaybookOutput:
     primary_yield = []
     secondary_yield = []
     for _, r in work.iterrows():
-        arch = str(r["archetype_id"])
-        cfg = ARCHETYPES[arch]
-        if arch in ("banks_depository", "consumer_finance", "insurance", "capital_markets_brokers"):
+        cfg = ARCHETYPES[str(r["archetype_id"])]
+        fam = cfg.sector_family
+        if fam in ("bank_lender", "insurance", "cap_markets_asset_mgmt", "reit_mortgage"):
             primary_yield.append((1.0 / r["p_to_tbv"]) if (pd.notna(r.get("p_to_tbv")) and r["p_to_tbv"] > 0) else r.get("b_to_p"))
             secondary_yield.append(r.get("damodaran_rich_cheap_resid"))
-        elif arch == "reits":
+        elif fam == "reit_equity":
             primary_yield.append(r.get("reit_affo_yield") if pd.notna(r.get("reit_affo_yield")) else r.get("reit_ffo_yield"))
             secondary_yield.append(r.get("reit_implied_cap_rate"))
-        elif arch == "biotech_clinical":
+        elif fam == "clinical_biotech":
             primary_yield.append(r.get("net_cash_to_mcap"))
             secondary_yield.append(r.get("cash_runway_quarters"))
         elif cfg.cyclical_mid_cycle:
-            # Avoid peak-cycle trap: blend mid-cycle normalized EBIT/EV & CFO/EV
             primary_yield.append(r.get("mid_cycle_ebit_to_ev") if pd.notna(r.get("mid_cycle_ebit_to_ev")) else r.get("ebit_to_ev"))
             secondary_yield.append(r.get("mid_cycle_cfo_to_ev") if pd.notna(r.get("mid_cycle_cfo_to_ev")) else r.get("cfo_to_ev"))
         else:
@@ -606,10 +615,10 @@ def run_playbook_garp_growth(df: pd.DataFrame) -> PlaybookOutput:
             eveg_vals.append(None)
 
         # Sector-specific growth quality metric
-        if arch in ("saas_cloud_software", "digital_platforms_media"):
+        cfg = ARCHETYPES[arch]
+        if cfg.sector_family == "saas_platform":
             eff_metric.append(r.get("rule_of_x"))
-        elif arch == "semis_wfe":
-            # Reward rolling-over / healthy inventory vs revenue
+        elif cfg.inventory_sensitive and cfg.cyclical_mid_cycle:
             inv_diff = r.get("inv_minus_rev_growth")
             eff_metric.append(-float(inv_diff) if pd.notna(inv_diff) else r.get("rd_to_sales"))
         else:
@@ -621,7 +630,7 @@ def run_playbook_garp_growth(df: pd.DataFrame) -> PlaybookOutput:
         g_sc = r.get("mohanram_g_score")
         if pd.notna(g_sc) and float(g_sc) < 4.0:
             fail_r.append(f"mohanram_g_below_4 ({g_sc:.1f}/8)")
-        if arch in ("saas_cloud_software", "digital_platforms_media") and pd.notna(r.get("true_fcf_ex_sbc_usd")) and float(r["true_fcf_ex_sbc_usd"]) <= 0:
+        if cfg.sector_family == "saas_platform" and pd.notna(r.get("true_fcf_ex_sbc_usd")) and float(r["true_fcf_ex_sbc_usd"]) <= 0:
             fail_r.append("negative_true_fcf_ex_sbc")
 
         passed.append(len(fail_r) == 0)
@@ -667,8 +676,8 @@ def run_playbook_multifactor_rich_cheap(df: pd.DataFrame) -> PlaybookOutput:
     val_proxy = []
     qual_proxy = []
     for _, r in work.iterrows():
-        arch = str(r["archetype_id"])
-        if arch in ("banks_depository", "consumer_finance", "insurance", "capital_markets_brokers"):
+        fam = ARCHETYPES[str(r["archetype_id"])].sector_family
+        if fam in ("bank_lender", "insurance", "cap_markets_asset_mgmt", "reit_mortgage"):
             val_proxy.append((1.0 / r["p_to_tbv"]) if (pd.notna(r.get("p_to_tbv")) and r["p_to_tbv"] > 0) else r.get("b_to_p"))
             qual_proxy.append(r.get("rotce") if pd.notna(r.get("rotce")) else r.get("roe"))
         else:

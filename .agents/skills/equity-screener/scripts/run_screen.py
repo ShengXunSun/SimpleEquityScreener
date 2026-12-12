@@ -1,7 +1,7 @@
 """Standalone CLI Orchestrator for Modular Multi-Playbook Institutional Equity Screener.
 
 Executes the full 4-Layer, Two-Pass workflow on 100% free open public data:
-  Pass 1: Layer 1 (yfinance/FRED/FX) -> Layer 4 (20 Archetypes) -> Layer 2 (Forensics) -> Layer 3 (Playbooks + Fusion)
+  Pass 1: Layer 1 (yfinance/FRED/FX) -> Layer 4 (51 Archetypes) -> Layer 2 (Forensics) -> Layer 3 (Playbooks + Fusion)
   Pass 2: SEC EDGAR (XBRL, Form 4, 13D, 8-K, Form 10, Lazy Prices) + FDIC BankFind on Top-K contenders
           -> Re-evaluate Layers 2-4 with primary-source reconciled figures -> Final Diversity-Guarded Shortlist.
 
@@ -39,7 +39,7 @@ from ensemble_ranker import (
 )
 from forensic_engine import ForensicResult, evaluate_forensics
 from playbooks import PLAYBOOK_REGISTRY, PlaybookOutput, run_playbooks
-from sector_router import classify_archetype, compute_archetype_derived_metrics
+from sector_router import ARCHETYPES, classify_archetype, compute_archetype_derived_metrics
 
 
 # =============================================================================
@@ -358,7 +358,7 @@ def write_artifacts(
     ])
     for _, r in fusion.finalists_df.iterrows():
         mcap_b = (float(r["market_cap_usd"]) / 1e9) if pd.notna(r.get("market_cap_usd")) else None
-        ret_v = r.get("rotce") if str(r["archetype_id"]) in ("banks_depository", "consumer_finance") and pd.notna(r.get("rotce")) else r.get("roic")
+        ret_v = r.get("rotce") if ARCHETYPES[str(r["archetype_id"])].sector_family in ("bank_lender", "reit_mortgage") and pd.notna(r.get("rotce")) else r.get("roic")
         if pd.isna(ret_v):
             ret_v = r.get("roe")
         st2 = f"{int(r['minervini_stage2_score'])}/8" if pd.notna(r.get("minervini_stage2_score")) else "—"
@@ -466,7 +466,7 @@ def write_artifacts(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Standalone 4-Layer, 20-Archetype, Multi-Playbook Institutional Equity Screener (100% Free Open Data)."
+        description="Standalone 4-Layer, 51-Archetype, Multi-Playbook Institutional Equity Screener (100% Free Open Data)."
     )
     # Universe & benchmark
     parser.add_argument("--universe", type=Path, default=None, help="JSON list or newline TXT ticker universe.")

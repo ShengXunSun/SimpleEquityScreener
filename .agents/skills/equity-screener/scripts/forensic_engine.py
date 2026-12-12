@@ -294,14 +294,15 @@ def compute_altman_z(rec: dict[str, Any], cfg: ArchetypeConfig) -> tuple[float |
     x1 = wc / ta
     x2 = re / ta
     x3 = ebit / ta
-    use_mfg = cfg.archetype_id in (
-        "industrials_aero_transport",
-        "semis_wfe",
-        "tech_hardware_it",
-        "materials_specialty",
-        "materials_mining_cyclical",
-        "energy_oil_gas",
-        "pharma_medtech_hc",
+    use_mfg = cfg.gics_sector in ("Industrials", "Materials", "Energy") or cfg.archetype_id in (
+        "semis_design_fabless",
+        "semis_equipment_wfe",
+        "tech_hardware_components",
+        "cleantech_solar_energy_tech",
+        "pharma_large_commercial",
+        "medtech_life_science_tools",
+        "autos_ev_components",
+        "homebuilders_durables",
     )
     if use_mfg and mcap is not None and rev is not None:
         x4 = mcap / tl
@@ -366,7 +367,7 @@ def compute_ohlson_o_score(
 
 def compute_naive_merton_dd(rec: dict[str, Any], cfg: ArchetypeConfig) -> float | None:
     """Bharath & Shumway (2008) Closed-Form Naive Merton Distance-to-Default."""
-    if cfg.archetype_id in ("banks_depository", "consumer_finance", "insurance", "capital_markets_brokers"):
+    if cfg.sector_family in ("bank_lender", "insurance", "cap_markets_asset_mgmt", "reit_mortgage"):
         return None
     e = rec.get("market_cap_usd")
     sig_e = rec.get("vol_252d")
@@ -606,7 +607,7 @@ def evaluate_forensics(
         tri_flags.append(f"phantom_fcf_sbc_trap (SBC/Rev={sbc_rev:.1%} & FCF-SBC < 0)")
 
     dil_g = rec.get("diluted_share_growth_1y")
-    if dil_g is not None and dil_g > 0.05 and cfg.archetype_id != "biotech_clinical":
+    if dil_g is not None and dil_g > 0.05 and cfg.sector_family != "clinical_biotech":
         tri_flags.append(f"share_dilution ({dil_g:.1%}/yr > 5%)")
 
     ag = rec.get("total_asset_growth_1y")

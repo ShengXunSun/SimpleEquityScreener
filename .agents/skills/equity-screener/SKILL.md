@@ -1,7 +1,7 @@
 ---
 name: equity-screener
 description: >-
-  Run a deterministic 4-layer, 20-archetype, multi-playbook institutional stock screen on
+  Run a deterministic 4-layer, 51-archetype, multi-playbook institutional stock screen on
   100% free open public data (yfinance, SEC EDGAR, FDIC BankFind, FRED). Use when screening
   stocks for investment research, combining multiple screening playbooks to filter and rank
   together, auditing candidates for forensic/distress red flags, or building a short/avoid watchlist.
@@ -11,7 +11,7 @@ description: >-
 
 Standalone 4-layer screening pipeline located in [scripts/](./scripts/):
 - **Layer 1:** Multi-currency FX alignment, statement-derived FCF (`CFO − CapEx`), `True FCF ex-SBC`, optional fail-closed hard filters, and Pass-2 SEC EDGAR + FDIC BankFind reconciliation.
-- **Layer 4 (Schema Backbone):** 20 detailed GICS sub-sector archetypes governing both forensic exemptions and sector-adapted scoring.
+- **Layer 4 (Schema Backbone):** 51 detailed GICS sub-sector archetypes across all 11 GICS sectors / ~145 Yahoo Finance industries (grouped into 11 data-driven `sector_family` adapters) governing both forensic exemptions and sector-adapted scoring.
 - **Layer 2:** Hard solvency/audit kill-switches + triangulated forensic accounting flags (`Beneish M`, `Dechow F`, `Montier C`, `Sloan/NOA`, `Altman Z/Z''`, `Ohlson O`, `Bharath-Shumway Naive DD`, `CHS 12M`, `Lazy Prices` 10-K diff).
 - **Layer 3:** 7 pluggable playbooks combined via 4 joint filter-and-rank fusion modes (`gated_ensemble`, `integrated_cdf`, `rrf`, `weighted_z`).
 
@@ -64,7 +64,7 @@ uv run python .agents/skills/equity-screener/scripts/run_screen.py `
 
 ### Step 4: Primary-Source Spot Check for Non-US & Flagged Finalists
 1. For any non-US finalist (`edgar_applicable: false`, e.g., `*.HK` tickers where Yahoo returns annual FY data only) or US finalist flagged with `EDGAR_FCF_DIVERGENCE` / `EDGAR_8K_401`, verify latest primary filing numbers before advancing it to deep-dive coverage.
-2. For `reits` or `saas_cloud_software` finalists, note explicitly in your summary that `P/AFFO` and `Rule of X` used statement proxies and list the primary-filing KPIs (`Nareit AFFO`, `Same-Store NOI`, `ARR`, `NRR`) to confirm in deep-dive research.
+2. For equity REIT (`reits_infra_digital`, `reits_residential_healthcare`, `reits_retail_office_specialty`) or `saas_cloud_software` finalists, note explicitly in your summary that `P/AFFO` and `Rule of X` used statement proxies and list the primary-filing KPIs (`Nareit AFFO`, `Same-Store NOI`, `ARR`, `NRR`) to confirm in deep-dive research.
 
 **Done when:** Every finalist promoted to research has reconciled primary metrics and explicit proxy caveats.
 

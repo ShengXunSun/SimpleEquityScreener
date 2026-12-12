@@ -1,4 +1,4 @@
-"""Deterministic offline unit test suite for the 4-layer, 20-archetype, multi-playbook screener."""
+"""Deterministic offline unit test suite for the 4-layer, 51-archetype, multi-playbook screener."""
 
 from __future__ import annotations
 
@@ -213,48 +213,90 @@ def _make_clean_corp(
 
 
 class TestLayer4SectorRouter(unittest.TestCase):
-    def test_20_archetypes_registered(self):
-        self.assertEqual(len(ARCHETYPES), 20)
+    def test_51_archetypes_registered(self):
+        self.assertEqual(len(ARCHETYPES), 51)
 
-    def test_detailed_classification_and_financial_split(self):
-        # Financials must split cleanly into 5 distinct archetypes!
-        self.assertEqual(classify_archetype("JPM", "Financial Services", "Banks - Diversified").archetype_id, "banks_depository")
-        self.assertEqual(classify_archetype("AXP", "Financial Services", "Credit Services").archetype_id, "consumer_finance")
-        self.assertEqual(classify_archetype("PGR", "Financial Services", "Insurance - Property & Casualty").archetype_id, "insurance")
-        self.assertEqual(classify_archetype("GS", "Financial Services", "Capital Markets").archetype_id, "capital_markets_brokers")
-        # Visa and HKEX are asset-light fee compounders — NOT leverage-exempt banks!
+    def test_all_51_archetypes_exhaustively_routed(self):
+        # Every single one of the 51 archetypes must be accurately reachable via realistic inputs
+        cases: list[tuple[str, str, str, str, dict]] = [
+            # 1. Financials (7)
+            ("JPM", "Financial Services", "Banks - Diversified", "banks_depository", {}),
+            ("AXP", "Financial Services", "Credit Services", "consumer_finance", {}),
+            ("PGR", "Financial Services", "Insurance - Property & Casualty", "insurance_pc_re", {}),
+            ("MET", "Financial Services", "Insurance - Life", "insurance_life_health", {}),
+            ("GS", "Financial Services", "Capital Markets", "capital_markets_ib_brokers", {}),
+            ("BLK", "Financial Services", "Asset Management", "asset_wealth_managers", {}),
+            ("V", "Financial Services", "Credit Services", "fintech_exchanges_info", {}),
+            # 2. Real Estate (5)
+            ("EQIX", "Real Estate", "REIT - Specialty", "reits_infra_digital", {}),
+            ("PSA", "Real Estate", "REIT - Specialty", "reits_residential_healthcare", {}),
+            ("O", "Real Estate", "REIT - Retail", "reits_retail_office_specialty", {}),
+            ("NLY", "Real Estate", "REIT - Mortgage", "reits_mortgage", {}),
+            ("CBRE", "Real Estate", "Real Estate Services", "real_estate_services_dev", {}),
+            # 3. Information Technology (6)
+            ("CRWD", "Technology", "Software - Infrastructure", "saas_cloud_software", {}),
+            ("NVDA", "Technology", "Semiconductors", "semis_design_fabless", {}),
+            ("KLAC", "Technology", "Semiconductor Equipment & Materials", "semis_equipment_wfe", {}),
+            ("APH", "Technology", "Electronic Components", "tech_hardware_components", {}),
+            ("ACN", "Technology", "Information Technology Services", "it_services_consulting", {}),
+            ("FSLR", "Technology", "Solar", "cleantech_solar_energy_tech", {}),
+            # 4. Communication Services (3)
+            ("GOOGL", "Communication Services", "Internet Content & Information", "digital_platforms_ads", {}),
+            ("NFLX", "Communication Services", "Entertainment", "streaming_gaming_media", {}),
+            ("VZ", "Communication Services", "Telecom Services", "telecom_cable", {}),
+            # 5. Health Care (5)
+            ("MRNA", "Healthcare", "Biotechnology", "biotech_clinical", {"operating_income": -2e9, "revenue": 3e9, "rd_expense": 4e9, "fcf": -3e9}),
+            ("VRTX", "Healthcare", "Biotechnology", "pharma_large_commercial", {"operating_income": 4e9, "revenue": 11e9, "rd_expense": 3.2e9, "fcf": 3.8e9}),
+            ("ISRG", "Healthcare", "Medical Instruments & Supplies", "medtech_life_science_tools", {}),
+            ("UNH", "Healthcare", "Healthcare Plans", "managed_care_health_insurers", {}),
+            ("HCA", "Healthcare", "Medical Care Facilities", "healthcare_providers_dist", {}),
+            # 6. Energy (4)
+            ("XOM", "Energy", "Oil & Gas Integrated", "energy_integrated_ep", {}),
+            ("EPD", "Energy", "Oil & Gas Midstream", "energy_midstream_pipelines", {}),
+            ("MPC", "Energy", "Oil & Gas Refining & Marketing", "energy_refining_downstream", {}),
+            ("SLB", "Energy", "Oil & Gas Equipment & Services", "energy_services_equipment", {}),
+            # 7. Materials (4)
+            ("LIN", "Basic Materials", "Specialty Chemicals", "materials_specialty_gases", {}),
+            ("FCX", "Basic Materials", "Copper", "materials_metals_mining", {}),
+            ("WPM", "Basic Materials", "Gold", "materials_precious_metals", {}),
+            ("VMC", "Basic Materials", "Building Materials", "materials_aggregates_packaging", {}),
+            # 8. Industrials (6)
+            ("RTX", "Industrials", "Aerospace & Defense", "industrials_aero_defense", {}),
+            ("CAT", "Industrials", "Farm & Heavy Construction Machinery", "industrials_machinery_electrical", {}),
+            ("UNP", "Industrials", "Railroads", "industrials_rail_truck_logistics", {}),
+            ("DAL", "Industrials", "Airlines", "industrials_airlines_shipping", {}),
+            ("CTAS", "Industrials", "Specialty Business Services", "industrials_b2b_services_dist", {}),
+            ("PWR", "Industrials", "Engineering & Construction", "industrials_engineering_const", {}),
+            # 9. Consumer Discretionary (6)
+            ("AMZN", "Consumer Cyclical", "Internet Retail", "ecommerce_travel_mobility", {}),
+            ("HD", "Consumer Cyclical", "Home Improvement Retail", "retail_specialty_offprice", {}),
+            ("2020.HK", "Consumer Cyclical", "Leisure", "apparel_luxury_brands", {}),
+            ("MCD", "Consumer Cyclical", "Restaurants", "restaurants_hospitality_leisure", {}),
+            ("TSLA", "Consumer Cyclical", "Auto Manufacturers", "autos_ev_components", {}),
+            ("DHI", "Consumer Cyclical", "Residential Construction", "homebuilders_durables", {}),
+            # 10. Consumer Staples (3)
+            ("PG", "Consumer Defensive", "Household & Personal Products", "staples_branded_cpg", {}),
+            ("COST", "Consumer Defensive", "Discount Stores", "staples_grocery_club_retail", {}),
+            ("SYY", "Consumer Defensive", "Food Distribution", "staples_agribusiness_dist", {}),
+            # 11. Utilities (2)
+            ("NEE", "Utilities", "Utilities - Regulated Electric", "utilities_regulated", {}),
+            ("CEG", "Utilities", "Utilities - Independent Power Producers", "utilities_ipp_nuclear_renewables", {}),
+        ]
+        seen: set[str] = set()
+        for ticker, sector, industry, expected_id, kwargs in cases:
+            cfg = classify_archetype(ticker, sector, industry, **kwargs)
+            self.assertEqual(cfg.archetype_id, expected_id, f"Misrouted {ticker} ({sector} / {industry})")
+            seen.add(cfg.archetype_id)
+        self.assertEqual(seen, set(ARCHETYPES.keys()))
+
+        # Extra edge-case override checks: Visa/HKEX non-exempt, cruise lines vs OTA, consulting services
         v_cfg = classify_archetype("V", "Financial Services", "Credit Services")
-        self.assertEqual(v_cfg.archetype_id, "fintech_exchanges_info")
         self.assertFalse(v_cfg.exempt_nd_ebitda)
         self.assertFalse(v_cfg.exempt_icr)
         self.assertEqual(classify_archetype("0388.HK", "Financial Services", "Financial Data & Stock Exchanges").archetype_id, "fintech_exchanges_info")
-
-        # Materials splits Specialty compounders vs Cyclical miners
-        self.assertEqual(classify_archetype("LIN", "Basic Materials", "Specialty Chemicals").archetype_id, "materials_specialty")
-        self.assertEqual(classify_archetype("FCX", "Basic Materials", "Copper").archetype_id, "materials_mining_cyclical")
-
-        # Healthcare splits pre-profit Clinical Biotech vs profitable Commercial Biotech
-        self.assertEqual(
-            classify_archetype("MRNA", "Healthcare", "Biotechnology", operating_income=-2e9, revenue=3e9, rd_expense=4e9, fcf=-3e9).archetype_id,
-            "biotech_clinical",
-        )
-        self.assertEqual(
-            classify_archetype("VRTX", "Healthcare", "Biotechnology", operating_income=4e9, revenue=11e9, rd_expense=3.2e9, fcf=3.8e9).archetype_id,
-            "pharma_medtech_hc",
-        )
-
-        # Remaining key archetypes
-        self.assertEqual(classify_archetype("PLD", "Real Estate", "REIT - Industrial").archetype_id, "reits")
-        self.assertEqual(classify_archetype("CRWD", "Technology", "Software - Infrastructure").archetype_id, "saas_cloud_software")
-        self.assertEqual(classify_archetype("KLAC", "Technology", "Semiconductor Equipment & Materials").archetype_id, "semis_wfe")
-        self.assertEqual(classify_archetype("APH", "Technology", "Electronic Components").archetype_id, "tech_hardware_it")
-        self.assertEqual(classify_archetype("GOOGL", "Communication Services", "Internet Content & Information").archetype_id, "digital_platforms_media")
-        self.assertEqual(classify_archetype("VZ", "Communication Services", "Telecom Services").archetype_id, "telecom_cable")
-        self.assertEqual(classify_archetype("XOM", "Energy", "Oil & Gas Integrated").archetype_id, "energy_oil_gas")
-        self.assertEqual(classify_archetype("CAT", "Industrials", "Farm & Heavy Construction Machinery").archetype_id, "industrials_aero_transport")
-        self.assertEqual(classify_archetype("HD", "Consumer Cyclical", "Home Improvement Retail").archetype_id, "consumer_disc_retail_auto")
-        self.assertEqual(classify_archetype("COST", "Consumer Defensive", "Discount Stores").archetype_id, "consumer_staples")
-        self.assertEqual(classify_archetype("NEE", "Utilities", "Utilities - Regulated Electric").archetype_id, "utilities_power")
+        self.assertEqual(classify_archetype("RCL", "Consumer Cyclical", "Travel Services").archetype_id, "restaurants_hospitality_leisure")
+        self.assertEqual(classify_archetype("BKNG", "Consumer Cyclical", "Travel Services").archetype_id, "ecommerce_travel_mobility")
+        self.assertEqual(classify_archetype("BAH", "Industrials", "Consulting Services").archetype_id, "industrials_b2b_services_dist")
 
     def test_peer_neutralization_fallback_hierarchy(self):
         # 8 tickers in arch A -> archetype level; 5 in GICS B -> gics_sector; 2 in arch C -> universe
@@ -352,6 +394,43 @@ class TestLayer2ForensicEngine(unittest.TestCase):
         v_res = evaluate_forensics(v_bad, v_cfg, hard_filters={"max_net_debt_to_ebitda": 3.5})
         self.assertEqual(v_res.forensic_status, "FAIL_HARD")
         self.assertTrue(any("above_max_leverage" in r for r in v_res.hard_kill_reasons))
+
+    def test_mreit_vs_developer_and_utility_midstream_overrides(self):
+        # Mortgage REIT (NLY) is leverage-exempt like a bank; Real Estate Services (CBRE) is corporate
+        nly = _make_clean_corp("NLY", sector="Real Estate", industry="REIT - Mortgage", debt=70e9, cash=3e9)
+        nly["net_debt_to_ebitda"] = 12.0
+        nly_cfg = classify_archetype("NLY", nly["sector_raw"], nly["industry_raw"])
+        self.assertEqual(nly_cfg.sector_family, "reit_mortgage")
+        nly_res = evaluate_forensics(nly, nly_cfg, hard_filters={"max_net_debt_to_ebitda": 3.5})
+        self.assertEqual(nly_res.forensic_status, "PASS")
+
+        cbre = _make_clean_corp("CBRE", sector="Real Estate", industry="Real Estate Services", debt=30e9, cash=1e9)
+        cbre["net_debt_to_ebitda"] = 5.5
+        cbre_cfg = classify_archetype("CBRE", cbre["sector_raw"], cbre["industry_raw"])
+        cbre_res = evaluate_forensics(cbre, cbre_cfg, hard_filters={"max_net_debt_to_ebitda": 3.5})
+        self.assertEqual(cbre_res.forensic_status, "FAIL_HARD")
+
+        # Midstream pipelines allow up to 5.0x ND/EBITDA (passes at 4.5x, fails at 5.5x)
+        epd = _make_clean_corp("EPD", sector="Energy", industry="Oil & Gas Midstream")
+        epd["net_debt_to_ebitda"] = 4.5
+        epd_cfg = classify_archetype("EPD", epd["sector_raw"], epd["industry_raw"])
+        self.assertEqual(evaluate_forensics(epd, epd_cfg, hard_filters={"max_net_debt_to_ebitda": 3.5}).forensic_status, "PASS")
+        epd["net_debt_to_ebitda"] = 5.5
+        self.assertEqual(evaluate_forensics(epd, epd_cfg, hard_filters={"max_net_debt_to_ebitda": 3.5}).forensic_status, "FAIL_HARD")
+
+        # Regulated utilities allow negative FCF and 6.5x ND/EBITDA; IPP/nuclear requires positive FCF & <= 5.0x
+        nee = _make_clean_corp("NEE", sector="Utilities", industry="Utilities - Regulated Electric", cfo=1.0e9, capex=2.0e9)
+        nee["net_debt_to_ebitda"] = 5.8
+        nee_cfg = classify_archetype("NEE", nee["sector_raw"], nee["industry_raw"])
+        self.assertEqual(evaluate_forensics(nee, nee_cfg, hard_filters={"max_net_debt_to_ebitda": 3.5, "require_positive_fcf": True}).forensic_status, "PASS")
+
+        ceg = _make_clean_corp("CEG", sector="Utilities", industry="Utilities - Independent Power Producers", cfo=1.0e9, capex=2.0e9)
+        ceg["net_debt_to_ebitda"] = 5.8
+        ceg_cfg = classify_archetype("CEG", ceg["sector_raw"], ceg["industry_raw"])
+        ceg_res = evaluate_forensics(ceg, ceg_cfg, hard_filters={"max_net_debt_to_ebitda": 3.5, "require_positive_fcf": True})
+        self.assertEqual(ceg_res.forensic_status, "FAIL_HARD")
+        self.assertIn("negative_fcf", ceg_res.hard_kill_reasons)
+        self.assertTrue(any("5.0x" in r for r in ceg_res.hard_kill_reasons))
 
     def test_biotech_cash_runway_kill_switch(self):
         bio = _make_clean_corp("BIOT", sector="Healthcare", industry="Biotechnology", ebit=-0.5e9, cfo=-0.5e9, capex=0.05e9, cash=0.5e9)
@@ -468,11 +547,32 @@ class TestLayer3PlaybooksAndFusion(unittest.TestCase):
                 top_n=5,
             )
             self.assertEqual(len(fres.finalists_df), 5)
-            # Enforce max_per_archetype=1: at most 1 semis_wfe name in top 5!
-            semi_cnt = (fres.finalists_df["archetype_id"] == "semis_wfe").sum()
+            # Enforce max_per_archetype=1: at most 1 semis_equipment_wfe name in top 5!
+            semi_cnt = (fres.finalists_df["archetype_id"] == "semis_equipment_wfe").sum()
             self.assertLessEqual(semi_cnt, 1)
             # Enforce HK region quota!
             self.assertIn("2020.HK", fres.finalists_df["ticker"].tolist())
+
+    def test_managed_care_thin_margin_compounder_adapter(self):
+        # Managed care (UNH) runs ~5% operating margin by design but high ROE & cash conversion
+        recs = []
+        unh = _make_clean_corp("UNH", sector="Healthcare", industry="Healthcare Plans", mcap=400e9, rev=380e9, ebit=20e9, ni=16e9, cfo=20e9, capex=2e9, eq=75e9, ta=250e9, debt=50e9, cash=25e9)
+        unh["operating_margin"] = 20e9 / 380e9  # ~5.3%
+        unh["roe"] = 16e9 / 75e9  # ~21.3%
+        recs.append(unh)
+        for i in range(4):
+            recs.append(_make_clean_corp(f"PEER{i}", rev_growth=0.10 + 0.02 * i, fwd_pe=18.0 + i))
+        for r in recs:
+            cfg = classify_archetype(r["ticker"], r["sector_raw"], r["industry_raw"])
+            r["archetype_id"] = cfg.archetype_id
+            r["gics_sector"] = cfg.gics_sector
+            r["forensic_flag_count"] = 0
+            r["sloan_accruals"] = -0.01
+            r.update(compute_archetype_derived_metrics(r, cfg))
+        scored_df, pb_out = run_playbooks(pd.DataFrame(recs), ["compounder"])
+        unh_idx = scored_df.index[scored_df["ticker"] == "UNH"][0]
+        self.assertEqual(scored_df.at[unh_idx, "archetype_id"], "managed_care_health_insurers")
+        self.assertTrue(bool(pb_out["compounder"].filter_passed.loc[unh_idx]))
 
     def test_presets_valid_and_complete(self):
         self.assertEqual(len(PRESETS), 6)
