@@ -37,7 +37,7 @@ from ensemble_ranker import (
     FusionResult,
     run_multi_playbook_fusion,
 )
-from forensic_engine import ForensicResult, evaluate_forensics
+from forensic_engine import ForensicResult, evaluate_forensics, explain_forensic_item
 from playbooks import PLAYBOOK_REGISTRY, PlaybookOutput, run_playbooks
 from sector_router import ARCHETYPES, classify_archetype, compute_archetype_derived_metrics
 
@@ -252,6 +252,11 @@ def _clean_row_for_json(row: dict[str, Any], pb_outputs: dict[str, PlaybookOutpu
         if isinstance(v, float) and pd.isna(v):
             out[k] = None
     t = str(out["ticker"])
+    out["forensic_audit_explanations"] = (
+        [explain_forensic_item(x, "HARD_KILL") for x in (out.get("hard_kill_reasons") or [])]
+        + [explain_forensic_item(x, "FORENSIC_FLAG") for x in (out.get("forensic_flags") or [])]
+        + [explain_forensic_item(x, "DATA_WARNING") for x in (out.get("data_quality_warnings") or [])]
+    )
     out["playbook_diagnostics"] = {
         pid: {
             "passed": po.filter_reasons.get(t, ["PASS"]) == ["PASS"],
@@ -442,20 +447,55 @@ def write_artifacts(
             f"{int(r['montier_c_score']) if pd.notna(r.get('montier_c_score')) else '—'} | "
             f"{_fmt_num(r.get('noa_to_lagged_ta'), 2)} | {_fmt_num(r.get('naive_merton_dd'), 1)} | "
             f"{_fmt_pct(r.get('chs_12m_prob'), 2)} | {_fmt_pct(r.get('sbc_to_revenue'), 1)} | "
-            f"{_fmt_num(r.get('lazy_prices_cosine_sim'), 2)} | {'; '.join(all_notes[:3]) if all_notes else 'Clean'} |"
+            f"{_fmt_num(r.get('lazy_prices_cosine_sim'), 2)} | {'; '.join(all_notes) if all_notes else 'Clean'} |"
         )
+
+    # Plain-English detailed audit notes for every finalist
+    fr_lines.extend([
+        "",
+        "## Detailed Forensic & Audit Notes (Plain-English Explanations)",
+        "",
+        "> **Quick Baseline Guide:** Beneish M (`> -1.78` flags manipulation; clean mean ≈ `-2.22`) · Dechow F (`1.00` = normal average firm; `> 1.85` = elevated misstatement odds) · Montier C (`≥ 5/6` flags accounting cracks) · NOA/TA (`> 0.85` flags cumulative accrual bloat) · Merton DD (`< 1.5σ` flags solvency stress; healthy `> 4.0σ`) · CHS 12M (`> 1.5%` flags elevated failure hazard; healthy `< 0.1%`).",
+        "",
+    ])
+    for _, r in fusion.finalists_df.iterrows():
+        flags = list(r.get("forensic_flags") or [])
+        warns = list(r.get("data_quality_warnings") or [])
+        fr_lines.append(f"### {r['ticker']} (`{r['archetype_id']}`) — `{r['forensic_status']}`")
+        if not flags and not warns:
+            fr_lines.append("- **Clean Forensic & Data Profile:** No accounting, distress, cyclical, or feed-hygiene warnings triggered.")
+            fr_lines.append("")
+            continue
+        for item_raw in flags:
+            ex = explain_forensic_item(item_raw, "FORENSIC_FLAG")
+            fr_lines.append(f"- **[FORENSIC FLAG] {ex['title']}** (`{ex['raw']}`)")
+            fr_lines.append(f"  - *What it implies:* {ex['implication']}")
+            fr_lines.append(f"  - *What to verify:* {ex['verify']}")
+        for item_raw in warns:
+            ex = explain_forensic_item(item_raw, "DATA_WARNING")
+            fr_lines.append(f"- **[AUDIT WARNING] {ex['title']}** (`{ex['raw']}`)")
+            fr_lines.append(f"  - *What it implies:* {ex['implication']}")
+            fr_lines.append(f"  - *What to verify:* {ex['verify']}")
+        fr_lines.append("")
 
     tri_fails = [f for f in forensic_map.values() if f.forensic_status == "FAIL_TRIANGULATED"]
     if tri_fails:
-        fr_lines.extend(["", "## Triangulated Forensic Rejections", ""])
+        fr_lines.extend(["## Triangulated Forensic Rejections", ""])
         for f in tri_fails:
-            fr_lines.append(f"- **{f.ticker}** (`{f.archetype_id}`): {', '.join(f.triangulated_flags)}")
+            fr_lines.append(f"### {f.ticker} (`{f.archetype_id}`) — `FAIL_TRIANGULATED`")
+            for item_raw in f.triangulated_flags:
+                ex = explain_forensic_item(item_raw, "FORENSIC_FLAG")
+                fr_lines.append(f"- **{ex['title']}** (`{ex['raw']}`): {ex['implication']} *Verify:* {ex['verify']}")
+            fr_lines.append("")
 
     hard_fails = [f for f in forensic_map.values() if f.forensic_status == "FAIL_HARD"]
     if hard_fails:
-        fr_lines.extend(["", "## Hard-Kill Rejections", ""])
+        fr_lines.extend(["## Hard-Kill Rejections", ""])
         for f in hard_fails:
-            fr_lines.append(f"- **{f.ticker}** (`{f.archetype_id}`): {', '.join(f.hard_kill_reasons)}")
+            fr_lines.append(f"- **{f.ticker}** (`{f.archetype_id}`):")
+            for item_raw in f.hard_kill_reasons:
+                ex = explain_forensic_item(item_raw, "HARD_KILL")
+                fr_lines.append(f"  - **{ex['title']}** (`{ex['raw']}`): {ex['implication']} *Verify:* {ex['verify']}")
 
     (output_dir / "forensic_report.md").write_text("\n".join(fr_lines) + "\n", encoding="utf-8")
 

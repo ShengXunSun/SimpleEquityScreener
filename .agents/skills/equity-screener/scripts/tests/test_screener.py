@@ -21,6 +21,7 @@ from forensic_engine import (
     compute_montier_c_score,
     compute_naive_merton_dd,
     evaluate_forensics,
+    explain_forensic_item,
 )
 from playbooks import (
     compute_piotroski_f_score,
@@ -460,6 +461,42 @@ class TestLayer2ForensicEngine(unittest.TestCase):
         fres = evaluate_forensics(dist, cfg)
         self.assertEqual(fres.forensic_status, "FAIL_HARD")
         self.assertTrue(any("severe_distress" in r for r in fres.hard_kill_reasons))
+
+    def test_plain_english_forensic_explainer(self):
+        # Verify Dechow F = 2.12 explains baseline (1.00), relative odds (2.12x), and filing check
+        ex = explain_forensic_item("dechow_f_score (2.12 > 1.85)", "FORENSIC_FLAG")
+        self.assertEqual(ex["code"], "dechow_f_score")
+        self.assertIn("2.12x", ex["implication"])
+        self.assertIn("1.00", ex["implication"])
+        self.assertTrue(len(ex["verify"]) > 20)
+
+        # Verify all major flags, hard kills, and data warnings resolve to distinct rich explanations
+        samples = [
+            "beneish_m_score (-1.40 > -1.78)",
+            "montier_c_score (5/6 >= 5)",
+            "hirshleifer_noa_bloat (NOA/TA=0.97 > 0.85)",
+            "high_accruals (Sloan=0.14 > 0.10)",
+            "weak_cash_conversion_3y (CFO/NI=0.18x < 0.70x)",
+            "phantom_fcf_sbc_trap (SBC/Rev=18.0% & FCF-SBC < 0)",
+            "share_dilution (7.9%/yr > 5%)",
+            "serial_acquirer_rollup (AG=35.0% & GW/Eq=1.20x)",
+            "altman_Z_mfg_distress (1.61 < 1.81)",
+            "ohlson_distress (P=62.0% > 50%)",
+            "low_merton_dd (1.20 < 1.5)",
+            "elevated_chs_distress (2.1% > 1.5%)",
+            "lazy_prices_10k_churn (CosineSim=0.68 < 0.75)",
+            "debt_liquidity_wall_12m (CurrDebt > 1.5x Cash & ICR -2.39x < 1.5x)",
+            "negative_fcf",
+            "PEAK_CYCLE_MARGIN: current op_margin 32.4% > 1.35x multi-yr median 14.8%",
+            "INVENTORY_BLOAT: Inv YoY (47.9%) outpaced Rev YoY (20.3%) by 27.7%",
+            "INORGANIC_GROWTH_CHECK: 1Y Total Asset Growth 29.2% (>25%)",
+            "YAHOO_FCF_MISMATCH: Yahoo summary FCF differs >20%",
+        ]
+        for raw in samples:
+            res = explain_forensic_item(raw)
+            self.assertNotEqual(res["implication"], raw, f"Missing custom explanation for {raw}")
+            self.assertNotEqual(res["title"], res["code"], f"Missing title for {raw}")
+            self.assertTrue(len(res["verify"]) > 20)
 
 
 class TestLayer3PlaybooksAndFusion(unittest.TestCase):

@@ -1,38 +1,52 @@
-# Layer 2 Reference: Forensic Accounting, Distress Cutoffs & Open-Data Provenance
+# Layer 2 Reference: Forensic Accounting, Distress Cutoffs & Plain-English Interpretation Guide
 
-Implemented in [scripts/forensic_engine.py](../scripts/forensic_engine.py) and Pass-2 enrichment in [scripts/data_fetcher.py](../scripts/data_fetcher.py).
+Implemented in [scripts/forensic_engine.py](../scripts/forensic_engine.py) (`evaluate_forensics` and `explain_forensic_item`) and Pass-2 enrichment in [scripts/data_fetcher.py](../scripts/data_fetcher.py). Every generated `forensic_report.md` also prints a `Detailed Forensic & Audit Notes` section using this exact interpretation framework.
 
 ## 1. Hard Binary Kill-Switches (`FAIL_HARD`)
 Any single trigger rejects a ticker from long-only screening:
-1. **Hard Eligibility Filters (Optional, Fail-Closed when set):** `excluded_ticker`, `excluded_sector`, `below_min_market_cap`, `below_min_liquidity` (60d median ADV USD), `missing_beta` or `beta > max_beta`, archetype-adjusted `ND/EBITDA` breach, `ICR < min_icr` on debt-carrying non-exempt issuers *(debt-free firms receive explicit `debt_free_pass`)*.
-2. **Biotech Cash-Runway Cliff:** `biotech_clinical` with `cash_runway_quarters < 6.0`.
-3. **12-Month Debt Liquidity Wall:** Non-exempt firm where `Current Debt > 1.5× Cash & STI` **AND** `ICR < 1.5x`.
-4. **Confirmed Severe Distress:** `Bharath-Shumway Naive Merton DD < 1.0` **AND** `CHS 12M Failure Hazard > 2.5%`.
+
+| Kill-Switch | Trigger Rule | What It Implies (Plain English) | What to Verify / Common Caveats |
+| :--- | :--- | :--- | :--- |
+| **Layer 1 Hard Filters** | Optional fail-closed CLI limits (`MCap`, `ADV`, `Beta`, `ND/EBITDA`, `ICR`, `FCF > 0`, exclusions) | Fails explicit size, liquidity, risk, leverage, or positive-cash-flow mandate criteria (`debt_free_pass` exempts debt-free firms on ICR). | For `negative_fcf`, distinguish temporary growth-CapEx waves (e.g., AI data centers or new factories with strong positive CFO) from structural operating cash burn. |
+| **Biotech Cash-Runway Cliff** | `biotech_clinical` with `cash_runway_quarters < 6.0` | At current quarterly burn, cash covers under 1.5 years—implying imminent dilutive equity financing before clinical readouts. | Check post-quarter secondary raises, licensing milestones, and cash-burn guidance. |
+| **12-Month Debt Liquidity Wall** | Non-exempt firm: `Current Debt > 1.5× Cash & STI` **AND** `ICR < 1.5x` | Debt maturing within 12 months dwarfs liquid cash while operating profit barely covers interest—acute refinancing stress. | Check undrawn credit revolvers and whether non-cash fair-value write-downs (e.g., IFRS/HKFRS REIT property markdowns) distorted GAAP EBIT. |
+| **Confirmed Severe Distress** | `Merton DD < 1.0σ` **AND** `CHS 12M Hazard > 2.5%` | Dual market-volatility and hybrid failure confirmation of extreme 12-month default/restructuring risk. | Avoid for long-only investing unless performing specialized distressed-debt analysis. |
+
+---
 
 ## 2. Triangulated Forensic Red Flags (`FAIL_TRIANGULATED` vs. `WARN`)
-Single forensic metrics produce false positives during M&A years or business-model transitions. Default policy (`--forensic-strictness balanced`): **`≥ 3` flags = `FAIL_TRIANGULATED`**, **`1–2` flags = `WARN`** (`strict` fails at `≥ 2`; `lenient` at `≥ 4`):
+Single forensic metrics can false-positive during M&A or rapid-expansion years. Default policy (`--forensic-strictness balanced`): **`≥ 3` flags = `FAIL_TRIANGULATED`**, **`1–2` flags = `WARN`** (`strict` fails at `≥ 2`; `lenient` at `≥ 4`):
 
-| Signal | Red-Flag Cutoff | Archetype Exemptions |
-| :--- | :--- | :--- |
-| **Beneish M-Score** (8-var / 5-var) | `M > -1.78` | Balance-Sheet Financials, mREITs, Equity REITs, SaaS/Platforms/E-Commerce/Streaming, Fintech/Exchanges, Managed Care, Clinical Biotech |
-| **Dechow F-Score** (Model 1 AAER Logit) | `F > 1.85` | Balance-Sheet Financials, mREITs, Equity REITs, Clinical Biotech |
-| **Montier C-Score** (6 flags, 2% deadband) | `C ≥ 5` | Balance-Sheet Financials, mREITs, Equity REITs, SaaS/Platforms/E-Commerce/Streaming, Fintech/Exchanges, IT Services, Managed Care, Clinical Biotech |
-| **Hirshleifer NOA Bloat** (`NOA / Lagged TA`) | `> 0.85` | Balance-Sheet Financials, mREITs, Equity REITs, Clinical Biotech |
-| **Sloan Cash-Flow Accruals** (`(NI−CFO)/AvgTA`) | `> 0.10` | Balance-Sheet Financials, mREITs, Equity REITs, Clinical Biotech |
-| **3Y Operating Cash Conversion** (`CFO / NI`) | `< 0.70x` | Balance-Sheet Financials, mREITs, Equity REITs, Regulated Utilities, Clinical Biotech |
-| **Phantom FCF / SBC Trap** | `SBC/Rev > 15%` AND `FCF − SBC < 0` | None *(critical Tech/SaaS/Platform gate)* |
-| **Annual Share Dilution** | `Diluted Share Growth > 5%/yr` | Clinical Biotech |
-| **Serial Acquirer Roll-Up** | `Asset Growth > 30%` AND `GW+Intang / Equity > 1.0x` | None |
-| **Altman Z / Z''** | `Z < 1.81` (mfg) / `Z'' < 1.10` (non-mfg) | Balance-Sheet Financials, REITs, Utilities, Midstream, SaaS/Platforms/E-Commerce, Managed Care/Providers, Grocery Clubs, Negative-WC & Buyback Franchisors |
-| **Ohlson O-Score** (FRED `GNPDEF` 1968=100) | `P > 50%` | Balance-Sheet Financials, REITs, Regulated Utilities, Negative-Book Buyback Franchisors |
-| **Bharath-Shumway Naive Merton DD** | `DD < 1.5` | Banks, Consumer Finance, Insurance, Capital Markets/Asset Managers, Mortgage REITs |
-| **CHS 12M Hybrid Failure Hazard** | `P > 1.5%` | Balance-Sheet Financials, Mortgage REITs, Clinical Biotech |
-| **Pass-2 EDGAR `Lazy Prices` 10-K Diff** | Item 1A Cosine Similarity `< 0.75` | Non-US issuers (`edgar_applicable: false`) |
-| **Pass-2 EDGAR Audit / Filing Alerts** | `8-K Item 4.01` auditor change or `NT 10-K/10-Q` late filing | Non-US issuers |
+| Signal | Baseline & Cutoff | What It Implies (Plain English) | Common Benign Causes & Filing Check | Archetype Exemptions |
+| :--- | :--- | :--- | :--- | :--- |
+| **Beneish M-Score** (8-var / 5-var) | Clean mean ≈ `-2.22`; flags `> -1.78` | Composite of 8 manipulation ratios (receivables spike, shrinking margins, soft-asset bloat, slower depreciation, accruals). Above `-1.78` implies earnings may be pulled forward or padded via accounting choices. | Major acquisition year distorting YoY ratios. Inspect DSO, capitalized costs, depreciation lives, and CFO vs. Net Income. | Balance-Sheet Financials, mREITs, Equity REITs, SaaS/Platforms/E-Commerce/Streaming, Fintech/Exchanges, Managed Care, Clinical Biotech |
+| **Dechow F-Score** (Model 1 AAER Logit) | Average firm = **`1.00`**; flags **`> 1.85`** (elevated), **`> 2.45`** (high) | Relative odds (`X×` the average company) of an SEC AAER-style material misstatement (e.g., `F = 2.12` implies `~2.12×` average misstatement odds), driven by accrual quality, receivables/inventory jumps, soft assets, falling cash sales, or fresh financing. | Rapid organic order-backlog build or M&A working-capital jump. Check receivables/inventory footnotes, revenue recognition, and recent equity/debt raises. | Balance-Sheet Financials, mREITs, Equity REITs, Clinical Biotech |
+| **Montier C-Score** (6 flags, 2% deadband) | `0–6` count; flags `≥ 5/6` | Counts 6 classic "cooking the books" tricks simultaneously (NI > CFO, rising DSO, rising DIO, rising other current assets, slower depreciation, rapid asset growth). Hitting 5–6 implies broad balance-sheet stress. | Check which exact items fired—especially unexplained "other current assets" and surging receivables/inventory. | Balance-Sheet Financials, mREITs, Equity REITs, SaaS/Platforms/E-Commerce/Streaming, Fintech/Exchanges, IT Services, Managed Care, Clinical Biotech |
+| **Hirshleifer NOA Bloat** (`NOA / Lagged TA`) | Flags `> 0.85` | Tracks cumulative historical accounting profits parked on the balance sheet rather than converted to cash. High NOA/TA empirically predicts lower future returns and earnings reversion. | Capital-intensive infrastructure or IFRS/HKFRS equity-accounted JV holding companies. Inspect what sits inside operating assets vs. receivables/goodwill. | Balance-Sheet Financials, mREITs, Equity REITs, Clinical Biotech |
+| **Sloan Cash-Flow Accruals** (`(NI−CFO)/AvgTA`) | Flags `> 0.10` | Over 10% of average total assets came from non-cash accounting earnings rather than cash collected—profits that historically mean-revert downward. | Seasonal working-capital build right before fiscal year-end. Check the cash-flow working-capital bridge. | Balance-Sheet Financials, mREITs, Equity REITs, Clinical Biotech |
+| **3Y Operating Cash Conversion** (`CFO / NI`) | Healthy `≥ 1.0x`; flags `< 0.70x` | Less than 70 cents of real operating cash reached the bank per dollar of reported net income over 3 years—persistent low earnings quality. | Under IFRS/HKFRS, dividends from equity-accounted JVs/associates often sit in Investing Cash Flow (CFI), depressing CFO/NI. Verify associate cash dividends. | Balance-Sheet Financials, mREITs, Equity REITs, Regulated Utilities, Clinical Biotech |
+| **Phantom FCF / SBC Trap** | Flags `SBC/Rev > 15%` AND `FCF − SBC < 0` | Headline "positive FCF" only exists because staff are paid in dilutive stock instead of cash; true economic FCF after compensating shareholders for dilution is negative. | Early-stage hyper-growth software scaling toward breakeven. Compare SBC against buybacks and annual share-count dilution. | None *(critical Tech/SaaS/Platform gate)* |
+| **Annual Share Dilution** | Flags `> 5%/yr` diluted share growth | Expanding the share count >5% in one year directly erodes per-share EPS, FCF, and book-value compounding—especially destructive at low multiples. | One-off accretive subsidiary buyout or strategic M&A stock swap. Check share-issuance footnotes to verify one-time vs. recurring equity raises. | Clinical Biotech |
+| **Serial Acquirer Roll-Up** | Flags `Asset Growth > 30%` AND `GW+Intang / Equity > 1.0x` | Classic roll-up signature where headline growth is bought via M&A rather than organic demand, creating goodwill-impairment and integration risk. | Transformative, high-synergy strategic deal. Separate organic vs. acquired revenue growth in MD&A. | None |
+| **Altman Z / Z''** | Mfg: `< 1.81` distress (`> 2.99` safe); Non-mfg: `< 1.10` distress (`> 2.60` safe) | Multi-ratio solvency score combining working capital, retained earnings, EBIT/Assets, equity/debt cushion, and turnover. Distress-zone readings flag thin balance-sheet margin of safety. | Negative working capital or buyback-reduced book equity. Cross-check interest coverage, cash vs. debt maturities, and cyclical trough earnings. | Balance-Sheet Financials, REITs, Utilities, Midstream, SaaS/Platforms/E-Commerce, Managed Care/Providers, Grocery Clubs, Negative-WC & Buyback Franchisors |
+| **Ohlson O-Score** (FRED `GNPDEF` 1968=100) | Flags `P > 50%` | Macro-adjusted 1-year logistic bankruptcy probability driven by leverage, low liquidity, negative working capital, and consecutive net losses. | Negative book equity from heavy buybacks or non-cash write-downs. Verify unrestricted cash vs. near-term debt maturities. | Balance-Sheet Financials, REITs, Regulated Utilities, Negative-Book Buyback Franchisors |
+| **Bharath-Shumway Naive Merton DD** | Healthy `> 4.0σ`; flags `< 1.5σ` | Market-implied Distance-to-Default in standard deviations. Below `1.5σ` implies equity value and stock volatility place assets close to debt face value over the next 12 months. | Sharp stock-price volatility spike despite comfortable cash & long-dated debt. Inspect bond yields and maturity schedule. | Banks, Consumer Finance, Insurance, Capital Markets/Asset Managers, Mortgage REITs |
+| **CHS 12M Failure Hazard** | Healthy `< 0.1%`; flags `> 1.5%` | Empirical 12-month distress hazard combining profitability, leverage, cash buffer, stock volatility, and severe negative excess returns. Above `1.5%` enters the empirical high-distress tail. | Deep cyclical drawdown with high stock volatility. Verify operating loss trajectory and creditor liquidity. | Balance-Sheet Financials, Mortgage REITs, Clinical Biotech |
+| **Pass-2 EDGAR `Lazy Prices` 10-K Diff** | Identical = `1.00`; flags Cosine Sim `< 0.75` | Management rewrote >25% of SEC 10-K Item 1A Risk Factors YoY—empirically preceding negative earnings surprises, litigation, or regulatory shocks. | Major M&A, spin-off, or sector-wide boilerplate update. Redline newly added Item 1A risk paragraphs. | Non-US issuers (`edgar_applicable: false`) |
+| **Pass-2 EDGAR Audit / Filing Alerts** | `8-K Item 4.01` auditor change or `NT 10-K/10-Q` late filing | External auditor dismissed/resigned or statutory filing missed—top-tier governance and internal-control alerts. | Routine Big-4 fee rotation (confirm explicitly in 8-K Item 4.01 that there were zero disagreements or reportable events). | Non-US issuers |
 
-## 3. Non-Blocking Data-Quality Warnings (Always Surfaced in `forensic_report.md`)
-- `YAHOO_FCF_MISMATCH`: Yahoo summary `freeCashflow` diverges `> 20%` from statement `CFO − CapEx` (engine automatically uses statement FCF).
-- `EDGAR_FCF_DIVERGENCE`: Audited SEC 10-K FCF diverges `> 25%` from Yahoo statement FCF.
-- `FX_ALIGNED`: Reporting currency differs from trading currency (e.g., `2020.HK` `CNY` vs `HKD`, `0005.HK` `USD` vs `HKD`) — automatically converted to USD.
-- `ANNUAL_FY_BASIS`: Quarterly cashflow rows unavailable (`< 4Q`, standard for HKEX semi-annual reporters) — evaluated on latest annual FY.
-- `PEAK_CYCLE_MARGIN` / `INVENTORY_BLOAT` / `INORGANIC_GROWTH_CHECK`: Cyclical or M&A distortion flags requiring analyst normalization in deep-dive models.
+---
+
+## 3. Non-Blocking Data-Quality & Cyclical Warnings (Always Explained in `forensic_report.md`)
+
+| Warning Code | Trigger | What It Implies (Plain English) | What to Verify in Filings |
+| :--- | :--- | :--- | :--- |
+| `PEAK_CYCLE_MARGIN` | Current `OpM > 1.35×` multi-year median | Cyclical business is earning peak-cycle margins, making trailing `P/E` and `EV/EBIT` look deceptively cheap right before margins normalize. | Value on mid-cycle normalized margins or commodity strip prices—not peak spot earnings. |
+| `INVENTORY_BLOAT` | `Inv YoY − Rev YoY > 10%` (Semis/Solar) or `> 5%` (Retail/Hardware/Industrials) | Inventory is piling up faster than sales, flagging potential slowing end-demand, channel stuffing, or upcoming gross-margin markdowns. | Check raw materials vs. finished goods footnotes to distinguish firm customer backlog / pre-launch build from unsold goods. |
+| `INORGANIC_GROWTH_CHECK` | 1Y Total Asset Growth `> 25%` | Rapid balance-sheet expansion can indicate acquisition-driven growth or capital over-investment, which empirically drags future returns. | Check whether growth was funded organically vs. M&A or debt/equity raises. |
+| `GOODWILL_BLOAT` | `Goodwill+Intangibles / Equity > 1.0x` | Historical M&A premiums exceed net book value, raising future goodwill-impairment risk if acquired segments underperform. | Compare tangible ROIC (ex-goodwill) vs. total ROIC (incl. goodwill). |
+| `YAHOO_FCF_MISMATCH` | Yahoo summary FCF diverges `> 20%` from `CFO − CapEx` | Pre-computed feed summary disagrees with the cash-flow statement; the engine automatically uses cleaner statement `CFO − CapEx`. | Confirm CapEx, lease payments, and capitalized development lines in the primary report. |
+| `EDGAR_FCF_DIVERGENCE` | Audited SEC 10-K FCF diverges `> 25%` from Yahoo | Audited SEC XBRL cash flow disagrees with Yahoo's statement feed (TTM vs. FY timing, restatements, or taxonomy). | Rely directly on the audited SEC 10-K/10-Q cash-flow statement. |
+| `FX_ALIGNED` | Financial currency ≠ trading currency (e.g., `CNY` vs `HKD`) | Engine converted both statements and share price to USD via live FX rates so valuation multiples are apples-to-apples. | Account for FX translation exposure when reading multi-year growth rates. |
+| `ANNUAL_FY_BASIS` | `< 4` quarterly cash-flow rows (common for HKEX semi-annual reporters) | FCF and forensic ratios reflect the latest audited full fiscal year rather than intra-year TTM. | Spot-check the latest interim (`1H`) report on the primary exchange (e.g., HKEXnews) for recent trend shifts. |
+| `BETA_BASIS_SPREAD` | `|Beta_5Y − Beta_1Y| > 0.35` | Recent 1-year volatility/correlation regime shifted materially from the 5-year historical average. | Determine whether the volatility shift is structural or temporary news-driven noise. |

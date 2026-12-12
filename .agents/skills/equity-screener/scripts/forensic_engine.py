@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import re
 from typing import Any, Literal
 
 from sector_router import ArchetypeConfig
@@ -676,3 +677,388 @@ def evaluate_forensics(
         naive_merton_dd=merton_dd,
         chs_12m_prob=chs_prob,
     )
+
+
+def _first_number(text: str) -> str | None:
+    m = re.search(r"-?\d+(?:\.\d+)?%?", text)
+    return m.group(0) if m else None
+
+
+def explain_forensic_item(raw_text: str, severity: str = "DATA_WARNING") -> dict[str, str]:
+    """Translate any Layer 2 hard-kill, forensic flag, or data-quality warning into plain English.
+
+    Returns a structured dict: {code, severity, title, raw, implication, verify}.
+    """
+    code = raw_text.split(":")[0].split(" (")[0].strip()
+    num = _first_number(raw_text)
+
+    # ---- Triangulated Accounting & Distress Flags ----
+    if code == "dechow_f_score":
+        val_txt = f"A score of {num} implies roughly {num}x the average company's probability" if num else "Scores above 1.85 imply materially elevated probability"
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Dechow F-Score (SEC Misstatement Risk)",
+            "raw": raw_text,
+            "implication": (
+                f"Scaled likelihood of an SEC-style material accounting misstatement (1.00 = average firm baseline; >1.85 = elevated risk; >2.45 = high risk). "
+                f"{val_txt} of aggressive accounting, typically driven by rapid receivables/inventory buildup, rising non-cash 'soft' assets, falling cash-sales ratios, or fresh stock/debt issuance."
+            ),
+            "verify": "Check receivables/inventory growth vs. sales, revenue-recognition footnotes, and whether recent M&A or genuine order-backlog expansion temporarily inflated working capital.",
+        }
+    if code == "beneish_m_score":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Beneish M-Score (Earnings Manipulation Risk)",
+            "raw": raw_text,
+            "implication": (
+                f"Composite of 8 manipulation ratios (typical clean firm ≈ -2.22; cutoff > -1.78). "
+                f"Crossing -1.78 ({num or 'above cutoff'}) implies reported earnings may be pulled forward or boosted via faster receivables, shrinking gross margins, deferred expenses, slower depreciation, or high accruals."
+            ),
+            "verify": "Inspect Days Sales Outstanding (DSO) changes, capitalized-cost footnotes, depreciation useful-life changes, and CFO vs. Net Income divergence.",
+        }
+    if code == "montier_c_score":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Montier C-Score (6-Flag Cooking-the-Books Checklist)",
+            "raw": raw_text,
+            "implication": (
+                f"Counts 6 discrete accounting red flags (cutoff >= 5/6; observed {num or '>=5'}/6): NI diverging from CFO, rising DSO, rising DIO, rising other current assets, falling depreciation rate, and rapid asset expansion. "
+                "Hitting 5–6 simultaneously implies multiple independent working-capital and balance-sheet cracks."
+            ),
+            "verify": "Identify which specific flags fired (especially DSO/DIO jumps and 'other current assets') and check for channel stuffing or capitalized operating costs.",
+        }
+    if code == "hirshleifer_noa_bloat":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Hirshleifer Net Operating Asset (NOA) Bloat",
+            "raw": raw_text,
+            "implication": (
+                f"Net Operating Assets / Lagged Total Assets ({num or '>0.85'} vs. cutoff >0.85) measures cumulative historical accounting profits parked on the balance sheet rather than converted into cash. "
+                "Elevated NOA/TA historically predicts lower future returns and earnings mean reversion."
+            ),
+            "verify": "Confirm whether high NOA reflects bloated receivables/goodwill/capitalized costs or a benign capital-intensive / equity-accounted JV holding structure (common in HK/infrastructure groups).",
+        }
+    if code == "high_accruals":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Sloan High Cash-Flow Accruals",
+            "raw": raw_text,
+            "implication": (
+                f"(Net Income - Operating Cash Flow) / Avg Total Assets exceeded 10% ({num or '>0.10'}), meaning a large chunk of reported profit is non-cash accounting accruals rather than cash collected—which historically reverses."
+            ),
+            "verify": "Inspect the cash-flow statement working-capital bridge to see whether cash was trapped in unpaid customer receivables or unsold inventory.",
+        }
+    if code == "weak_cash_conversion_3y":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Weak 3-Year Operating Cash Conversion (CFO/NI)",
+            "raw": raw_text,
+            "implication": (
+                f"3-year Operating Cash Flow / Net Income ({num or '<0.70'}x vs. cutoff <0.70x) implies less than 70 cents of real operating cash reached the bank per dollar of reported earnings—a persistent earnings-quality warning."
+            ),
+            "verify": "Check if cash is consumed by rising working capital or if profits come mainly from equity-accounted JVs/associates (under IFRS/HKFRS, dividends from associates often sit in Investing Cash Flow, not CFO).",
+        }
+    if code == "phantom_fcf_sbc_trap":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Phantom FCF / Stock-Based Compensation (SBC) Trap",
+            "raw": raw_text,
+            "implication": (
+                "Stock-based compensation exceeds 15% of revenue AND True FCF (Statement FCF minus SBC) is negative. "
+                "Headline 'positive Free Cash Flow' is an accounting illusion sustained by paying staff in dilutive stock instead of cash."
+            ),
+            "verify": "Compare SBC expense against annual share buybacks and net diluted share count growth to measure real per-share economic cash flow.",
+        }
+    if code == "share_dilution":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Elevated Annual Share Dilution",
+            "raw": raw_text,
+            "implication": (
+                f"Diluted share count expanded by {num or '>5%'} in one year (cutoff >5%/yr). "
+                "Issuing stock at this pace directly erodes per-share earnings, FCF, and book-value compounding—especially damaging if issued at depressed multiples."
+            ),
+            "verify": "Check whether dilution came from a one-off accretive acquisition/restructuring (e.g., subsidiary buyout) or recurring equity raises / convertible debt / heavy SBC.",
+        }
+    if code == "serial_acquirer_rollup":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Serial Acquirer Roll-Up Risk",
+            "raw": raw_text,
+            "implication": (
+                "1-year total asset growth exceeded 30% while Goodwill & Intangibles already exceed 1.0x stockholders' equity. "
+                "Implies headline growth is being bought via aggressive M&A rather than organic demand, creating future goodwill-impairment and integration risk."
+            ),
+            "verify": "Disaggregate organic revenue growth from acquired revenue in MD&A and check acquisition purchase multiples and earn-out liabilities.",
+        }
+    if code in ("altman_Z_mfg_distress", "altman_Z2_distress"):
+        zone = "manufacturing distress zone (<1.81; safe >2.99)" if code == "altman_Z_mfg_distress" else "non-manufacturing distress zone (<1.10; safe >2.60)"
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Altman Z-Score Balance-Sheet Distress",
+            "raw": raw_text,
+            "implication": (
+                f"Score ({num or 'below cutoff'}) sits inside the {zone}, reflecting weak combinations of working capital, retained earnings, EBIT/Assets, and equity cushion relative to total liabilities."
+            ),
+            "verify": "Check debt maturities, interest coverage, and whether low working capital or thin margins are cyclical trough stress vs. structural negative-WC business models.",
+        }
+    if code == "ohlson_distress":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Ohlson O-Score Bankruptcy Probability",
+            "raw": raw_text,
+            "implication": (
+                f"Macro-adjusted logistic failure probability ({num or '>50%'} vs. cutoff >50%) flags elevated 12-month financial-distress odds driven by leverage, low liquidity, or consecutive net losses."
+            ),
+            "verify": "Inspect debt covenants, unrestricted cash vs. near-term maturities, and whether book equity is distorted by share buybacks or non-cash write-downs.",
+        }
+    if code == "low_merton_dd":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Low Bharath-Shumway Merton Distance-to-Default",
+            "raw": raw_text,
+            "implication": (
+                f"Distance-to-Default ({num or '<1.5'} sigma vs. cutoff <1.5; healthy large-caps typically >4.0) implies equity market value and stock volatility place asset value within {num or '<1.5'} standard deviations of debt default over 12 months."
+            ),
+            "verify": "Review debt maturity wall, credit spreads/bond yields, and whether temporary equity volatility spiked DD downward despite ample cash.",
+        }
+    if code == "elevated_chs_distress":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Elevated CHS 12-Month Failure Hazard",
+            "raw": raw_text,
+            "implication": (
+                f"Campbell-Hilscher-Szilagyi hybrid failure probability ({num or '>1.5%'} vs. cutoff >1.5%; healthy firms typically <0.1%) puts the stock in the empirical high-distress tail based on losses, leverage, low cash, high volatility, and severe negative stock returns."
+            ),
+            "verify": "Check liquidity runway, operating loss trajectory, and creditor refinancing access before considering any contrarian entry.",
+        }
+    if code == "lazy_prices_10k_churn":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Lazy Prices 10-K Risk-Factor Churn",
+            "raw": raw_text,
+            "implication": (
+                f"Year-over-year cosine similarity of SEC 10-K Item 1A Risk Factors dropped to {num or '<0.75'} (1.00 = unchanged; cutoff <0.75). "
+                "Heavy annual risk-factor rewrites empirically precede negative earnings surprises, regulatory actions, or operational shocks."
+            ),
+            "verify": "Read the redlined Item 1A Risk Factors additions in the latest 10-K to pinpoint newly disclosed legal, customer, or liquidity threats.",
+        }
+    if code in ("auditor_change_8k_401", "EDGAR_8K_401"):
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "SEC Form 8-K Item 4.01 Auditor Change",
+            "raw": raw_text,
+            "implication": "The company changed external auditors within the last 12 months—one of the highest-signal governance and accounting-integrity alerts when an auditor resigns or cites disagreements.",
+            "verify": "Open the Form 8-K Item 4.01 filing directly to confirm routine fee rotation vs. auditor resignation, reportable events, or internal-control material weaknesses.",
+        }
+    if code == "late_filing_nt_10k_10q":
+        return {
+            "code": code,
+            "severity": "FORENSIC_FLAG",
+            "title": "Late SEC Filing Notice (Form NT 10-K / NT 10-Q)",
+            "raw": raw_text,
+            "implication": "Management notified the SEC it could not file audited/reviewed financials on time, frequently signaling audit sign-off friction, restatement reviews, or internal-control failures.",
+            "verify": "Read the NT filing explanation and check whether subsequent financial statements were filed cleanly without restatements.",
+        }
+
+    # ---- Hard Kill-Switches ----
+    if code == "debt_liquidity_wall_12m":
+        return {
+            "code": code,
+            "severity": "HARD_KILL",
+            "title": "12-Month Debt Liquidity Wall",
+            "raw": raw_text,
+            "implication": "Short-term debt due within 12 months exceeds 1.5x cash & short-term investments while operating profit covers interest below 1.5x—signaling acute refinancing risk.",
+            "verify": "Check undrawn revolving credit facilities and whether GAAP EBIT was distorted by non-cash fair-value write-downs (e.g., IFRS/HKFRS REIT property revaluations).",
+        }
+    if code == "biotech_short_cash_runway":
+        return {
+            "code": code,
+            "severity": "HARD_KILL",
+            "title": "Clinical Biotech Cash-Runway Cliff",
+            "raw": raw_text,
+            "implication": f"Estimated cash runway ({num or '<6'} quarters vs. minimum 6Q) implies the biotech will likely need dilutive secondary equity offerings before major clinical milestones.",
+            "verify": "Check post-quarter cash raises, milestone payments, and R&D burn guidance in the latest 10-Q.",
+        }
+    if code == "severe_distress":
+        return {
+            "code": code,
+            "severity": "HARD_KILL",
+            "title": "Confirmed Severe Solvency Distress (Merton DD + CHS)",
+            "raw": raw_text,
+            "implication": "Both market-implied Distance-to-Default (<1.0 sigma) and the CHS 12M failure model (>2.5%) confirm extreme bankruptcy/restructuring risk.",
+            "verify": "Avoid for long-only investment unless conducting specialized distressed-debt / restructuring analysis.",
+        }
+    if code == "negative_fcf":
+        return {
+            "code": code,
+            "severity": "HARD_KILL",
+            "title": "Negative Statement Free Cash Flow",
+            "raw": raw_text,
+            "implication": "Latest full-year statement FCF (CFO minus CapEx) is negative, failing the `--require-positive-fcf` gate.",
+            "verify": "Distinguish deliberate growth-CapEx investment cycles (e.g., AI data centers or new factories with strong positive CFO) from structural operating cash burn (negative CFO).",
+        }
+    if code == "above_max_leverage":
+        return {
+            "code": code,
+            "severity": "HARD_KILL",
+            "title": "Above Archetype Net Debt / EBITDA Ceiling",
+            "raw": raw_text,
+            "implication": "Net leverage exceeds the active sector-adjusted ceiling, leaving narrower margin of safety if earnings contract.",
+            "verify": "Check debt maturity schedule, fixed-vs-floating rate mix, and whether EBITDA is depressed at a cyclical trough.",
+        }
+    if code == "below_min_interest_coverage":
+        return {
+            "code": code,
+            "severity": "HARD_KILL",
+            "title": "Below Minimum Interest Coverage (ICR)",
+            "raw": raw_text,
+            "implication": "Operating income (EBIT) covers annual interest expense below the configured minimum threshold.",
+            "verify": "Confirm whether EBIT includes one-off impairments or restructuring charges vs. core cash EBITDA coverage.",
+        }
+    if code in ("above_max_beta", "missing_beta"):
+        return {
+            "code": code,
+            "severity": "HARD_KILL",
+            "title": "Beta Risk Cap / Missing Return History",
+            "raw": raw_text,
+            "implication": "Stock volatility sensitivity exceeds the configured `--max-beta` ceiling (or lacks enough price history to pass fail-closed).",
+            "verify": "Inspect recent listing date or structural volatility regime before relaxing `--max-beta`.",
+        }
+    if code in ("below_min_market_cap", "below_min_liquidity", "excluded_ticker", "excluded_sector"):
+        return {
+            "code": code,
+            "severity": "HARD_KILL",
+            "title": "Universe Eligibility Filter Exclusion",
+            "raw": raw_text,
+            "implication": f"Excluded deterministically by Layer 1 hard eligibility filter (`{code}`).",
+            "verify": "Adjust CLI hard-filter thresholds if you intentionally want smaller, less liquid, or excluded names in scope.",
+        }
+
+    # ---- Non-Blocking Data-Quality & Cyclical Warnings ----
+    if code == "PEAK_CYCLE_MARGIN":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "Peak-Cycle Operating Margin Alert",
+            "raw": raw_text,
+            "implication": (
+                "Current operating margin is more than 1.35x its multi-year historical median. "
+                "For cyclical industries (mining, energy, semis, autos), trailing P/E and EV/EBIT look artificially cheap right before margins revert to mid-cycle."
+            ),
+            "verify": "Value the business on normalized mid-cycle margins (or commodity strip prices) rather than peak spot earnings.",
+        }
+    if code == "INVENTORY_BLOAT":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "Inventory Growing Faster Than Revenue",
+            "raw": raw_text,
+            "implication": (
+                "Inventory expanded materially faster than sales (>10% spread for Semis/Solar; >5% for Retail/Apparel/Hardware/Industrials), which can signal slowing end-demand, channel stuffing, or future gross-margin markdowns."
+            ),
+            "verify": "Check management's inventory breakdown (raw materials vs. finished goods) to separate genuine firm-order backlog / pre-launch stocking from unsold product buildup.",
+        }
+    if code == "INORGANIC_GROWTH_CHECK":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "Rapid 1-Year Total Asset Expansion (>25%)",
+            "raw": raw_text,
+            "implication": (
+                "Total assets grew over 25% in a single year. Rapid asset growth empirically drags future returns when funded by M&A or over-investment, and can mask sluggish organic demand."
+            ),
+            "verify": "Verify whether the asset jump came from accretive organic cash/CapEx build, a recent acquisition, or equity/debt issuance.",
+        }
+    if code == "GOODWILL_BLOAT":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "Elevated Goodwill & Intangibles vs. Equity (>1.0x)",
+            "raw": raw_text,
+            "implication": (
+                "Acquisition goodwill and intangibles exceed stockholders' equity, meaning book value relies heavily on historical M&A premiums and carries write-down risk if acquired units disappoint."
+            ),
+            "verify": "Check tangible ROIC (ex-goodwill) vs. total ROIC (incl. goodwill) and test whether acquired segments are earning above WACC.",
+        }
+    if code == "YAHOO_FCF_MISMATCH":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "Yahoo Summary FCF vs. Statement CFO-CapEx Divergence",
+            "raw": raw_text,
+            "implication": (
+                "Yahoo's pre-computed summary `freeCashflow` diverged >20% from cash-flow-statement `CFO - CapEx` (common on non-US/IFRS statements or lease-heavy firms). "
+                "The screener automatically used statement `CFO - CapEx`, which is cleaner but still warrants a quick filing check."
+            ),
+            "verify": "Confirm operating cash flow, maintenance vs. growth CapEx, and capitalized development/lease outflows in the primary annual/interim report.",
+        }
+    if code == "EDGAR_FCF_DIVERGENCE":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "Audited SEC 10-K vs. Yahoo FCF Divergence (>25%)",
+            "raw": raw_text,
+            "implication": "Primary audited SEC XBRL FCF diverged >25% from Yahoo's statement feed—typically due to TTM vs. latest FY timing, restatements, or CapEx taxonomy differences.",
+            "verify": "Rely on the audited SEC 10-K/10-Q cash-flow statement directly before finalizing valuation.",
+        }
+    if code == "FX_ALIGNED":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "Cross-Currency FX Normalization Applied",
+            "raw": raw_text,
+            "implication": "Financial statements are reported in a different currency than the stock's trading currency (e.g., CNY/USD financials vs. HKD share price); the engine converted both to USD using live FX rates so valuation multiples are apples-to-apples.",
+            "verify": "Account for FX translation exposure when comparing historical multi-year trends.",
+        }
+    if code == "ANNUAL_FY_BASIS":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "Annual Fiscal-Year Cash-Flow Basis (No Quarterly Feed)",
+            "raw": raw_text,
+            "implication": "Yahoo Finance lacks 4 trailing quarterly cash-flow rows for this issuer (standard for HKEX semi-annual reporters), so FCF and forensic ratios reflect the latest audited full fiscal year rather than intra-year TTM.",
+            "verify": "Spot-check the latest interim (`1H`) report on the primary exchange (e.g., HKEXnews) to catch intra-year inflection points.",
+        }
+    if code == "BETA_BASIS_SPREAD":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "5-Year vs. 1-Year Beta Regime Shift",
+            "raw": raw_text,
+            "implication": "5-year monthly beta and 1-year daily beta differ by >0.35, signaling that the stock's recent market sensitivity has shifted materially from its long-term average.",
+            "verify": "Confirm whether recent volatility reflects a structural business/macro change or temporary idiosyncratic news.",
+        }
+    if code == "ICR_UNAVAILABLE":
+        return {
+            "code": code,
+            "severity": "DATA_WARNING",
+            "title": "Interest Expense Line Unavailable in Feed",
+            "raw": raw_text,
+            "implication": "The company carries debt on its balance sheet, but Yahoo Finance did not report a standalone Interest Expense line to compute EBIT/Interest coverage.",
+            "verify": "Check finance-cost footnotes in the primary filing to verify comfortable interest coverage.",
+        }
+
+    return {
+        "code": code,
+        "severity": severity,
+        "title": code,
+        "raw": raw_text,
+        "implication": raw_text,
+        "verify": "Review the corresponding footnote in the latest primary regulatory filing.",
+    }

@@ -183,7 +183,7 @@ Every run writes 4 clean files into `--output-dir` (default `./screener_output/`
 
 1. **`screening_funnel.md`** — Layer 1 → Layer 2 → Layer 3 attrition counts, hard-kill breakdown, approved finalist table, and diversity skips.
 2. **`playbook_matrix.md`** — Top 25 contenders side-by-side showing every active playbook's pass/fail badge (`✓`/`✗`), CDF score, intra-universe rank, top-25% consensus count, and Pass-2 EDGAR/FDIC signals (`rDCF`, `Piotroski F`, `Mohanram G`, `Rev30d`, `Form4`, `CET1`, `10KSim`).
-3. **`forensic_report.md`** — Full Layer 2 scorecard (`Beneish M`, `Dechow F`, `Montier C`, `NOA/TA`, `Merton DD`, `CHS 12M`, `SBC/Rev`, `10-K Sim`), hard kills, triangulated exclusions, and non-blocking data-quality warnings (`YAHOO_FCF_MISMATCH`, `FX_ALIGNED`, `PEAK_CYCLE_MARGIN`, `INVENTORY_BLOAT`, `INORGANIC_GROWTH_CHECK`).
+3. **`forensic_report.md`** — Full Layer 2 scorecard (`Beneish M`, `Dechow F`, `Montier C`, `NOA/TA`, `Merton DD`, `CHS 12M`, `SBC/Rev`, `10-K Sim`), hard kills, triangulated exclusions, and a **`Detailed Forensic & Audit Notes` plain-English explanation section** translating every triggered score, warning, and rejection into what it implies relative to baselines/cutoffs and what to verify in filings.
 4. **`screening_results.json`** — Complete machine-readable payload for downstream pipelines.
 
 ---
@@ -225,7 +225,7 @@ To upgrade later without changing any forensic, sector, or playbook logic, subcl
 
 ## Running Tests & Research Reference
 
-Run the deterministic offline unit test suite (`15` tests covering exhaustive routing of all 51 archetypes, sector-specific overrides, forensic cutoffs, Reverse-DCF bisection, Piotroski/Mohanram scoring, and all 4 fusion modes):
+Run the deterministic offline unit test suite (`16` tests covering exhaustive routing of all 51 archetypes, sector-specific overrides, forensic cutoffs, plain-English forensic explainers, Reverse-DCF bisection, Piotroski/Mohanram scoring, and all 4 fusion modes):
 ```bash
 uv run python -m unittest discover -s ".agents/skills/equity-screener/scripts/tests" -v
 ```
