@@ -13,6 +13,7 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+from data_fetcher import SEC_USER_AGENT, normalize_dividend_yield
 from ensemble_ranker import PRESETS, run_multi_playbook_fusion
 from forensic_engine import (
     compute_beneish_m_score,
@@ -616,6 +617,25 @@ class TestLayer3PlaybooksAndFusion(unittest.TestCase):
         for pid, pcfg in PRESETS.items():
             self.assertEqual(pid, pcfg.preset_id)
             self.assertGreater(sum(pcfg.rank_weights.values()), 0.99)
+
+    def test_dividend_yield_normalization_and_sec_user_agent(self):
+        # Sub-1% dividend stocks (e.g. GOOGL 0.33%, AAPL 0.32%) must NEVER become 33%/32%!
+        googl_dy = normalize_dividend_yield({"dividendYield": 0.33, "trailingAnnualDividendYield": 0.00316, "dividendRate": 0.88}, 268.85)
+        self.assertAlmostEqual(googl_dy, 0.88 / 268.85, places=5)
+        self.assertLess(googl_dy, 0.01)
+
+        # Fallback when dividendRate absent -> trailingAnnualDividendYield (decimal)
+        fb1 = normalize_dividend_yield({"dividendYield": 0.33, "trailingAnnualDividendYield": 0.0032}, 268.85)
+        self.assertAlmostEqual(fb1, 0.0032, places=5)
+
+        # Fallback when only yfinance 1.8 dividendYield (percentage points) exists
+        fb2 = normalize_dividend_yield({"dividendYield": 0.33}, 268.85)
+        self.assertAlmostEqual(fb2, 0.0033, places=5)
+        vz_dy = normalize_dividend_yield({"dividendYield": 5.9, "dividendRate": 2.83}, 47.93)
+        self.assertAlmostEqual(vz_dy, 2.83 / 47.93, places=5)
+
+        # Default SEC Fair Access User-Agent must contain an email-style contact for HTTP 200
+        self.assertIn("@", SEC_USER_AGENT)
 
 
 if __name__ == "__main__":

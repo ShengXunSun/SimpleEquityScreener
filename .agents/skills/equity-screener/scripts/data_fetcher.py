@@ -45,7 +45,7 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 SEC_USER_AGENT = os.environ.get(
     "SEC_EDGAR_USER_AGENT",
-    "SimpleEquityScreener/1.0 (https://github.com/ShengXunSun/SimpleEquityScreener)",
+    "SimpleEquityScreener/1.0 (research@simpleequityscreener.org)",
 )
 
 # Representative FDIC CERT mappings for major US depository bank holding companies
@@ -176,6 +176,29 @@ class _RateLimiter:
             if sleep_s > 0:
                 time.sleep(sleep_s)
             self._last = time.monotonic()
+
+
+def normalize_dividend_yield(info: dict[str, Any], price_native: float | None) -> float | None:
+    """Return dividend yield reliably as a decimal (e.g., 0.0033 for 0.33%).
+
+    yfinance 1.8+ reports `dividendYield` in percentage points (0.33 = 0.33%, 5.9 = 5.9%),
+    whereas `trailingAnnualDividendYield` is a decimal and `dividendRate / price` is exact.
+    """
+    div_rate = _safe_float(info.get("dividendRate"))
+    if div_rate is not None and div_rate >= 0.0 and price_native is not None and price_native > 0.0:
+        return div_rate / price_native
+
+    trail_dy = _safe_float(info.get("trailingAnnualDividendYield"))
+    if trail_dy is not None and 0.0 <= trail_dy < 0.50:
+        return trail_dy
+
+    raw_dy = _safe_float(info.get("dividendYield"))
+    if raw_dy is None:
+        return None
+    if raw_dy <= 0.0:
+        return 0.0
+    # yfinance 1.8+ percentage points (e.g., 0.33 -> 0.0033, 5.9 -> 0.059)
+    return raw_dy / 100.0
 
 
 class DataProvider(ABC):
@@ -639,10 +662,13 @@ class FreePublicProvider(DataProvider):
         # Forward / Market-derived multiples & short interest from info
         rec["forward_pe"] = _safe_float(info.get("forwardPE"))
         rec["trailing_pe"] = _safe_float(info.get("trailingPE"))
-        rec["dividend_yield"] = _safe_float(info.get("dividendYield"))
-        if rec["dividend_yield"] is not None and rec["dividend_yield"] > 0.50:
-            # yfinance 1.8 sometimes reports dividendYield as percent (e.g., 2.45 for 2.45%)
-            rec["dividend_yield"] = rec["dividend_yield"] / 100.0
+        price_for_dy = (
+            rec.get("price_native")
+            or _safe_float(info.get("currentPrice"))
+            or _safe_float(info.get("regularMarketPrice"))
+            or _safe_float(info.get("previousClose"))
+        )
+        rec["dividend_yield"] = normalize_dividend_yield(info, price_for_dy)
         rec["short_pct_float"] = _safe_float(info.get("shortPercentOfFloat"))
         rec["short_days_to_cover"] = _safe_float(info.get("shortRatio"))
         rec["insider_ownership_pct"] = _safe_float(info.get("heldPercentInsiders"))
@@ -664,7 +690,7 @@ class FreePublicProvider(DataProvider):
         # Core current flow & balance sheet items (USD)
         rev, rev_basis = _flow(inc_q, inc_a, ["Total Revenue", "Operating Revenue"])
         gp, _ = _flow(inc_q, inc_a, ["Gross Profit"])
-        ebit, _ = _flow(inc_q, inc_a, ["EBIT", "Operating Income", "Total Operating Income As Reported"])
+        ebit, _ = _flow(inc_q, inc_a, ["Operating Income", "Total Operating Income As Reported", "EBIT"])
         ebitda, _ = _flow(inc_q, inc_a, ["EBITDA", "Normalized EBITDA"])
         ni, _ = _flow(inc_q, inc_a, ["Net Income", "Net Income From Continuing Operation Net Minority Interest", "Net Income Common Stockholders"])
         int_exp, _ = _flow(inc_q, inc_a, ["Interest Expense", "Interest Expense Non Operating"])
@@ -791,7 +817,7 @@ class FreePublicProvider(DataProvider):
         # ---- Multi-Year Annual Series (4-5 years from yfinance) ----
         rev_s = _annual_series_usd(inc_a, ["Total Revenue", "Operating Revenue"])
         gp_s = _annual_series_usd(inc_a, ["Gross Profit"])
-        ebit_s = _annual_series_usd(inc_a, ["EBIT", "Operating Income", "Total Operating Income As Reported"])
+        ebit_s = _annual_series_usd(inc_a, ["Operating Income", "Total Operating Income As Reported", "EBIT"])
         ebitda_s = _annual_series_usd(inc_a, ["EBITDA", "Normalized EBITDA"])
         ni_s = _annual_series_usd(inc_a, ["Net Income", "Net Income From Continuing Operation Net Minority Interest"])
         sga_s = _annual_series_usd(inc_a, ["Selling General And Administration"])
@@ -1302,7 +1328,11 @@ class FreePublicProvider(DataProvider):
             enrichment.update(fdic_data)
 
         if not cik:
-            self._write_cache(cache_file, enrichment)
+            if cik_map:
+                # Only cache negative lookup when SEC CIK directory actually loaded
+                self._write_cache(cache_file, enrichment)
+            else:
+                enrichment["edgar_fetch_error"] = "SEC CIK map unavailable (check SEC_EDGAR_USER_AGENT email format)"
             rec.update(enrichment)
             return rec
 
