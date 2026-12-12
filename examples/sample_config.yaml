@@ -1,0 +1,15 @@
+# Optional standalone screening configuration example
+# Usage: uv run python .agents/skills/equity-screener/scripts/run_screen.py --config examples/sample_config.yaml --universe examples/sample_universe.json
+
+benchmark: SPY
+preset: secular_compounder_growth
+
+hard_filters:
+  min_market_cap_usd_m: 5000
+  min_avg_daily_dollar_vol_m: 25
+  max_net_debt_to_ebitda: 3.5
+  min_interest_coverage: 4.0
+  max_beta: 1.75
+  require_positive_fcf: true
+  excluded_tickers: []
+  excluded_sectors: []

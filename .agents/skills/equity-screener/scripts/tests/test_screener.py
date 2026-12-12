@@ -1,0 +1,485 @@
+"""Deterministic offline unit test suite for the 4-layer, 20-archetype, multi-playbook screener."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import unittest
+
+import numpy as np
+import pandas as pd
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from ensemble_ranker import PRESETS, run_multi_playbook_fusion
+from forensic_engine import (
+    compute_beneish_m_score,
+    compute_chs_failure_prob,
+    compute_dechow_f_score,
+    compute_montier_c_score,
+    compute_naive_merton_dd,
+    evaluate_forensics,
+)
+from playbooks import (
+    compute_piotroski_f_score,
+    run_playbooks,
+    solve_reverse_dcf_implied_cagr,
+)
+from sector_router import (
+    ARCHETYPES,
+    classify_archetype,
+    compute_archetype_derived_metrics,
+    normalize_cross_section,
+)
+
+
+def _make_clean_corp(
+    ticker: str,
+    sector: str = "Industrials",
+    industry: str = "Specialty Industrial Machinery",
+    region: str = "US",
+    mcap: float = 50e9,
+    rev: float = 10e9,
+    ebit: float = 2.5e9,
+    ni: float = 2.0e9,
+    cfo: float = 2.4e9,
+    capex: float = 0.4e9,
+    sbc: float = 0.05e9,
+    debt: float = 2e9,
+    cash: float = 3e9,
+    ta: float = 14e9,
+    eq: float = 8e9,
+    beta: float = 1.0,
+    rev_growth: float = 0.15,
+    fwd_pe: float = 18.0,
+    stage2_rules: int = 6,
+    weighted_rs: float = 0.25,
+    div_yield: float = 0.015,
+) -> dict:
+    """Create a rich, realistic synthetic corporate ticker record."""
+    ev = mcap + debt - cash
+    gp = rev * 0.50
+    fcf = cfo - capex
+    true_fcf = fcf - sbc
+    ebitda = ebit + 0.5e9
+    ic = ta - max(0.0, cash - 0.02 * rev) - 2.0e9
+    return {
+        "ticker": ticker,
+        "name": f"{ticker} Corp",
+        "region": region,
+        "sector_raw": sector,
+        "industry_raw": industry,
+        "trade_currency": "HKD" if region == "HK" else "USD",
+        "financial_currency": "CNY" if region == "HK" else "USD",
+        "currency_mismatch": region == "HK",
+        "price_usd": 100.0,
+        "market_cap_usd": mcap,
+        "enterprise_value_usd": ev,
+        "adv_60d_median_usd": 150e6,
+        "beta": beta,
+        "beta_5y_monthly": beta,
+        "beta_1y_daily": beta,
+        "vasicek_bab_beta": 0.6 * beta + 0.4,
+        "vol_252d": 0.22,
+        "sigma_3m": 0.22,
+        "max_drawdown_5y": -0.22,
+        "ret_12m": 0.20,
+        "mom_12_1": 0.18,
+        "residual_mom_12_1": 1.2,
+        "fip_id": -0.12,
+        "high_52w_proximity": 0.92,
+        "low_52w_ratio": 1.45,
+        "above_sma200": True,
+        "minervini_stage2_price_rules": stage2_rules,
+        "weighted_rs_raw": weighted_rs,
+        "chs_exretavg": 0.012,
+        "forward_pe": fwd_pe,
+        "fwd_e_to_p": 1.0 / fwd_pe if fwd_pe > 0 else None,
+        "dividend_yield": div_yield,
+        "div_growth_streak_years": 12 if div_yield > 0 else 0,
+        "div_cagr_5y": 0.08 if div_yield > 0 else None,
+        "fcf_dividend_payout": (div_yield * mcap) / fcf if (div_yield > 0 and fcf > 0) else None,
+        "fcf_dividend_coverage": fcf / (div_yield * mcap) if (div_yield > 0 and fcf > 0) else None,
+        "revenue_usd": rev,
+        "revenue_prev_usd": rev / (1.0 + rev_growth),
+        "gross_profit_usd": gp,
+        "ebit_usd": ebit,
+        "ebitda_usd": ebitda,
+        "net_income_usd": ni,
+        "interest_expense_usd": 0.08e9,
+        "interest_coverage": ebit / 0.08e9,
+        "interest_coverage_status": "computed",
+        "rd_expense_usd": 0.6e9,
+        "sm_expense_usd": 1.0e9,
+        "sm_expense_prev_usd": 0.9e9,
+        "da_usd": 0.5e9,
+        "cfo_usd": cfo,
+        "capex_usd": capex,
+        "statement_fcf_usd": fcf,
+        "true_fcf_ex_sbc_usd": true_fcf,
+        "sbc_usd": sbc,
+        "sbc_to_revenue": sbc / rev,
+        "total_assets_usd": ta,
+        "current_assets_usd": 5.5e9,
+        "current_liabilities_usd": 2.2e9,
+        "cash_and_sti_usd": cash,
+        "accounts_receivable_usd": 1.2e9,
+        "inventory_usd": 0.8e9,
+        "other_current_assets_usd": 0.2e9,
+        "net_ppe_usd": 4.0e9,
+        "gross_ppe_usd": 7.0e9,
+        "goodwill_intangibles_usd": 1.5e9,
+        "goodwill_to_equity": 1.5e9 / eq,
+        "total_debt_usd": debt,
+        "long_term_debt_usd": debt * 0.9,
+        "current_debt_usd": debt * 0.1,
+        "total_liabilities_usd": ta - eq,
+        "stockholders_equity_usd": eq,
+        "tangible_book_value_usd": eq - 1.5e9,
+        "retained_earnings_usd": eq * 0.7,
+        "working_capital_usd": 3.3e9,
+        "net_debt_to_ebitda": (debt - cash) / ebitda if ebitda and ebitda > 0 else None,
+        "gross_margin": 0.50,
+        "gross_margin_std": 0.015,
+        "operating_margin": ebit / rev,
+        "median_op_margin_multi_yr": ebit / rev,
+        "roe": ni / eq,
+        "roa": ni / ta,
+        "gp_to_assets": gp / ta,
+        "invested_capital_usd": ic,
+        "roic": (ebit * 0.79) / ic,
+        "roiic_3y": 0.22,
+        "ev_to_ic": ev / ic,
+        "ev_to_ebit": ev / ebit if ebit and ebit > 0 else None,
+        "ebit_to_ev": ebit / ev if ev and ev > 0 else None,
+        "ev_to_ebitda": ev / ebitda if ebitda and ebitda > 0 else None,
+        "cfo_to_ev": cfo / ev,
+        "fcf_to_ev": fcf / ev,
+        "fcf_yield": fcf / mcap,
+        "true_fcf_yield": true_fcf / mcap,
+        "sales_to_ev": rev / ev,
+        "p_to_sales": mcap / rev,
+        "p_to_b": mcap / eq,
+        "b_to_p": eq / mcap,
+        "rev_growth_yoy": rev_growth,
+        "rev_cagr_3y": rev_growth,
+        "fwd_rev_growth_fy1": rev_growth,
+        "cfo_to_ni_3y": cfo / ni,
+        "fcf_to_ni_3y": fcf / ni,
+        "shareholder_yield_3p": div_yield + 0.025,
+        "net_buyback_yield": 0.02,
+        "total_asset_growth_1y": 0.08,
+        "inventory_growth_yoy": rev_growth * 0.9,
+        "diluted_share_growth_1y": -0.015,
+        "eps_rev_breadth_30d_fy1": 0.25,
+        "eps_rev_mag_90d_fy1": 0.04,
+        "eps_surprise_avg_4q": 0.04,
+        "analyst_count": 20,
+        "avg_ebit_multi_yr_usd": ebit * 0.92,
+        "avg_ebitda_multi_yr_usd": ebitda * 0.92,
+        "avg_cfo_multi_yr_usd": cfo * 0.92,
+        "_series": {
+            "rev": [rev, rev / 1.15, rev / 1.32, rev / 1.50],
+            "gp": [gp, gp / 1.16, gp / 1.34, gp / 1.52],
+            "ebit": [ebit, ebit / 1.16, ebit / 1.35, ebit / 1.55],
+            "ni": [ni, ni / 1.16, ni / 1.35, ni / 1.55],
+            "sga": [rev * 0.15, (rev / 1.15) * 0.155],
+            "rd": [0.6e9, 0.55e9],
+            "da": [0.5e9, 0.48e9],
+            "cfo": [cfo, cfo / 1.15, cfo / 1.30],
+            "capex": [capex, capex / 1.10, capex / 1.20],
+            "ta": [ta, ta / 1.08, ta / 1.16, ta / 1.25],
+            "ca": [5.5e9, 5.0e9],
+            "cl": [2.2e9, 2.15e9],
+            "cash": [cash, cash * 0.95],
+            "ar": [1.2e9, 1.08e9, 0.98e9],
+            "inv": [0.8e9, 0.72e9],
+            "oca": [0.2e9, 0.19e9],
+            "net_ppe": [4.0e9, 3.8e9],
+            "gross_ppe": [7.0e9, 6.7e9],
+            "debt": [debt, debt * 1.05],
+            "lt_debt": [debt * 0.9, debt * 0.96],
+            "curr_debt": [debt * 0.1, debt * 0.09],
+            "tl": [ta - eq, (ta / 1.08) - (eq / 1.10)],
+            "eq": [eq, eq / 1.10, eq / 1.21, eq / 1.33],
+            "shares": [500e6, 508e6, 516e6, 525e6],
+            "iss_eq": [0.0, 0.0],
+            "iss_debt": [0.0, 0.0],
+            "q_ni": [ni / 4, ni / 4, ni / 4, ni / 4],
+        },
+    }
+
+
+class TestLayer4SectorRouter(unittest.TestCase):
+    def test_20_archetypes_registered(self):
+        self.assertEqual(len(ARCHETYPES), 20)
+
+    def test_detailed_classification_and_financial_split(self):
+        # Financials must split cleanly into 5 distinct archetypes!
+        self.assertEqual(classify_archetype("JPM", "Financial Services", "Banks - Diversified").archetype_id, "banks_depository")
+        self.assertEqual(classify_archetype("AXP", "Financial Services", "Credit Services").archetype_id, "consumer_finance")
+        self.assertEqual(classify_archetype("PGR", "Financial Services", "Insurance - Property & Casualty").archetype_id, "insurance")
+        self.assertEqual(classify_archetype("GS", "Financial Services", "Capital Markets").archetype_id, "capital_markets_brokers")
+        # Visa and HKEX are asset-light fee compounders — NOT leverage-exempt banks!
+        v_cfg = classify_archetype("V", "Financial Services", "Credit Services")
+        self.assertEqual(v_cfg.archetype_id, "fintech_exchanges_info")
+        self.assertFalse(v_cfg.exempt_nd_ebitda)
+        self.assertFalse(v_cfg.exempt_icr)
+        self.assertEqual(classify_archetype("0388.HK", "Financial Services", "Financial Data & Stock Exchanges").archetype_id, "fintech_exchanges_info")
+
+        # Materials splits Specialty compounders vs Cyclical miners
+        self.assertEqual(classify_archetype("LIN", "Basic Materials", "Specialty Chemicals").archetype_id, "materials_specialty")
+        self.assertEqual(classify_archetype("FCX", "Basic Materials", "Copper").archetype_id, "materials_mining_cyclical")
+
+        # Healthcare splits pre-profit Clinical Biotech vs profitable Commercial Biotech
+        self.assertEqual(
+            classify_archetype("MRNA", "Healthcare", "Biotechnology", operating_income=-2e9, revenue=3e9, rd_expense=4e9, fcf=-3e9).archetype_id,
+            "biotech_clinical",
+        )
+        self.assertEqual(
+            classify_archetype("VRTX", "Healthcare", "Biotechnology", operating_income=4e9, revenue=11e9, rd_expense=3.2e9, fcf=3.8e9).archetype_id,
+            "pharma_medtech_hc",
+        )
+
+        # Remaining key archetypes
+        self.assertEqual(classify_archetype("PLD", "Real Estate", "REIT - Industrial").archetype_id, "reits")
+        self.assertEqual(classify_archetype("CRWD", "Technology", "Software - Infrastructure").archetype_id, "saas_cloud_software")
+        self.assertEqual(classify_archetype("KLAC", "Technology", "Semiconductor Equipment & Materials").archetype_id, "semis_wfe")
+        self.assertEqual(classify_archetype("APH", "Technology", "Electronic Components").archetype_id, "tech_hardware_it")
+        self.assertEqual(classify_archetype("GOOGL", "Communication Services", "Internet Content & Information").archetype_id, "digital_platforms_media")
+        self.assertEqual(classify_archetype("VZ", "Communication Services", "Telecom Services").archetype_id, "telecom_cable")
+        self.assertEqual(classify_archetype("XOM", "Energy", "Oil & Gas Integrated").archetype_id, "energy_oil_gas")
+        self.assertEqual(classify_archetype("CAT", "Industrials", "Farm & Heavy Construction Machinery").archetype_id, "industrials_aero_transport")
+        self.assertEqual(classify_archetype("HD", "Consumer Cyclical", "Home Improvement Retail").archetype_id, "consumer_disc_retail_auto")
+        self.assertEqual(classify_archetype("COST", "Consumer Defensive", "Discount Stores").archetype_id, "consumer_staples")
+        self.assertEqual(classify_archetype("NEE", "Utilities", "Utilities - Regulated Electric").archetype_id, "utilities_power")
+
+    def test_peer_neutralization_fallback_hierarchy(self):
+        # 8 tickers in arch A -> archetype level; 5 in GICS B -> gics_sector; 2 in arch C -> universe
+        rows = (
+            [{"archetype_id": "a", "gics_sector": "Tech", "val": float(i)} for i in range(8)]
+            + [{"archetype_id": "b1", "gics_sector": "Fin", "val": float(i)} for i in range(3)]
+            + [{"archetype_id": "b2", "gics_sector": "Fin", "val": float(i + 10)} for i in range(3)]
+            + [{"archetype_id": "c", "gics_sector": "Util", "val": float(i)} for i in range(2)]
+        )
+        df = pd.DataFrame(rows)
+        z, cdf, lvl = normalize_cross_section(df, "val")
+        self.assertTrue((lvl.iloc[:8] == "archetype").all())
+        self.assertTrue((lvl.iloc[8:14] == "gics_sector").all())
+        self.assertTrue((lvl.iloc[14:] == "universe").all())
+        self.assertTrue(((cdf >= 0.01) & (cdf <= 0.99)).all())
+
+
+class TestLayer2ForensicEngine(unittest.TestCase):
+    def test_clean_industrial_passes_forensics(self):
+        rec = _make_clean_corp("CLEAN")
+        cfg = classify_archetype("CLEAN", rec["sector_raw"], rec["industry_raw"])
+        fres = evaluate_forensics(rec, cfg, hard_filters={"max_beta": 1.5, "max_net_debt_to_ebitda": 3.5, "min_interest_coverage": 4.0})
+        self.assertEqual(fres.forensic_status, "PASS")
+        self.assertIsNotNone(fres.beneish_m_score)
+        self.assertLess(fres.beneish_m_score, -1.78)
+        self.assertIsNotNone(fres.naive_merton_dd)
+        self.assertGreater(fres.naive_merton_dd, 4.0)
+        self.assertLess(fres.chs_12m_prob, 0.01)
+
+    def test_aggressive_manipulator_triggers_triangulated_fail(self):
+        rec = _make_clean_corp("SHADY")
+        # Inject aggressive channel stuffing, bloated soft assets, paper profits, high asset growth, SBC trap
+        rec["cfo_to_ni_3y"] = 0.45
+        rec["sbc_to_revenue"] = 0.22
+        rec["true_fcf_ex_sbc_usd"] = -0.5e9
+        rec["diluted_share_growth_1y"] = 0.09
+        rec["total_asset_growth_1y"] = 0.40
+        rec["goodwill_to_equity"] = 1.4
+        rec["_series"]["ar"] = [3.5e9, 1.0e9, 0.95e9]
+        rec["_series"]["inv"] = [2.0e9, 0.8e9]
+        rec["_series"]["oca"] = [1.2e9, 0.2e9]
+        rec["_series"]["da"] = [0.25e9, 0.60e9]
+        rec["_series"]["gross_ppe"] = [7.5e9, 6.5e9]
+        rec["_series"]["cfo"] = [0.2e9, 1.5e9]
+        rec["_series"]["ni"] = [1.0e9, 2.2e9]  # deteriorating ROA masked by accruals & issuance
+        rec["_series"]["net_ppe"] = [1.5e9, 3.8e9]
+        rec["_series"]["cash"] = [0.5e9, 3.0e9]
+        rec["_series"]["ta"] = [22e9, 14e9, 13e9]
+        rec["_series"]["tl"] = [15e9, 6e9]
+        rec["_series"]["debt"] = [4e9, 2e9]
+        rec["_series"]["iss_eq"] = [2.0e9, 0.0]
+
+        cfg = classify_archetype("SHADY", rec["sector_raw"], rec["industry_raw"])
+        m_sc, _ = compute_beneish_m_score(rec, cfg)
+        c_sc = compute_montier_c_score(rec, cfg)
+        f_sc = compute_dechow_f_score(rec, cfg)
+        self.assertGreater(m_sc, -1.78)
+        self.assertGreaterEqual(c_sc, 5)
+        self.assertGreater(f_sc, 1.85)
+
+        fres = evaluate_forensics(rec, cfg, triangulation_fail_count=3)
+        self.assertEqual(fres.forensic_status, "FAIL_TRIANGULATED")
+        self.assertGreaterEqual(len(fres.triangulated_flags), 4)
+
+    def test_fail_closed_beta_and_debt_free_icr_pass(self):
+        rec = _make_clean_corp("NOBETA")
+        rec["beta"] = None
+        cfg = classify_archetype("NOBETA", rec["sector_raw"], rec["industry_raw"])
+        fres = evaluate_forensics(rec, cfg, hard_filters={"max_beta": 1.75})
+        self.assertEqual(fres.forensic_status, "FAIL_HARD")
+        self.assertIn("missing_beta", fres.hard_kill_reasons)
+
+        # Debt-free company passes ICR cleanly
+        rec2 = _make_clean_corp("DEBTFREE", debt=0.0)
+        rec2["interest_expense_usd"] = None
+        rec2["interest_coverage"] = 99.0
+        rec2["interest_coverage_status"] = "debt_free_pass"
+        fres2 = evaluate_forensics(rec2, cfg, hard_filters={"min_interest_coverage": 4.0})
+        self.assertEqual(fres2.forensic_status, "PASS")
+        self.assertEqual(compute_naive_merton_dd(rec2, cfg), 20.0)
+
+    def test_bank_exemptions_vs_visa_enforcement(self):
+        jpm = _make_clean_corp("JPM", sector="Financial Services", industry="Banks - Diversified", debt=400e9, cash=50e9)
+        jpm["net_debt_to_ebitda"] = 9.0
+        jpm_cfg = classify_archetype("JPM", jpm["sector_raw"], jpm["industry_raw"])
+        jpm_res = evaluate_forensics(jpm, jpm_cfg, hard_filters={"max_net_debt_to_ebitda": 3.5})
+        self.assertEqual(jpm_res.forensic_status, "PASS")
+        self.assertIsNone(jpm_res.beneish_m_score)
+        self.assertIsNone(jpm_res.altman_z_score)
+
+        # Visa with excessive leverage MUST be rejected (not bank-exempt!)
+        v_bad = _make_clean_corp("V", sector="Financial Services", industry="Credit Services", debt=80e9, cash=5e9)
+        v_bad["net_debt_to_ebitda"] = 5.0
+        v_cfg = classify_archetype("V", v_bad["sector_raw"], v_bad["industry_raw"])
+        v_res = evaluate_forensics(v_bad, v_cfg, hard_filters={"max_net_debt_to_ebitda": 3.5})
+        self.assertEqual(v_res.forensic_status, "FAIL_HARD")
+        self.assertTrue(any("above_max_leverage" in r for r in v_res.hard_kill_reasons))
+
+    def test_biotech_cash_runway_kill_switch(self):
+        bio = _make_clean_corp("BIOT", sector="Healthcare", industry="Biotechnology", ebit=-0.5e9, cfo=-0.5e9, capex=0.05e9, cash=0.5e9)
+        bio["rd_expense_usd"] = 0.6e9
+        bio["revenue_usd"] = 0.2e9
+        cfg = classify_archetype("BIOT", bio["sector_raw"], bio["industry_raw"], operating_income=-0.5e9, revenue=0.2e9, rd_expense=0.6e9, fcf=-0.55e9)
+        self.assertEqual(cfg.archetype_id, "biotech_clinical")
+        bio.update(compute_archetype_derived_metrics(bio, cfg))
+        self.assertLess(bio["cash_runway_quarters"], 4.0)
+        fres = evaluate_forensics(bio, cfg)
+        self.assertEqual(fres.forensic_status, "FAIL_HARD")
+        self.assertTrue(any("biotech_short_cash_runway" in r for r in fres.hard_kill_reasons))
+
+    def test_distressed_firm_chs_and_merton_dd(self):
+        dist = _make_clean_corp("DIST", mcap=0.5e9, debt=4.0e9, cash=0.05e9, ni=-0.8e9, cfo=-0.5e9, eq=0.2e9, ta=5.0e9)
+        dist["price_usd"] = 2.0
+        dist["vol_252d"] = 1.15
+        dist["sigma_3m"] = 1.20
+        dist["ret_12m"] = -0.65
+        dist["chs_exretavg"] = -0.18
+        dist["_series"]["q_ni"] = [-0.2e9, -0.2e9, -0.2e9, -0.2e9]
+        cfg = classify_archetype("DIST", dist["sector_raw"], dist["industry_raw"])
+        dd = compute_naive_merton_dd(dist, cfg)
+        chs = compute_chs_failure_prob(dist, cfg)
+        self.assertLess(dd, 1.0)
+        self.assertGreater(chs, 0.025)
+        fres = evaluate_forensics(dist, cfg)
+        self.assertEqual(fres.forensic_status, "FAIL_HARD")
+        self.assertTrue(any("severe_distress" in r for r in fres.hard_kill_reasons))
+
+
+class TestLayer3PlaybooksAndFusion(unittest.TestCase):
+    def test_reverse_dcf_bisection_accuracy(self):
+        # Construct exact PV for known 15% FCF CAGR at WACC=10%, terminal_g=3%, base FCF=100
+        fcf0, g_true, wacc, tg = 100.0, 0.15, 0.10, 0.03
+        pv = sum((fcf0 * (1 + g_true) ** t) / ((1 + wacc) ** t) for t in range(1, 6))
+        tv = (fcf0 * (1 + g_true) ** 5 * (1 + tg)) / (wacc - tg)
+        ev_true = pv + tv / ((1 + wacc) ** 5)
+        solved = solve_reverse_dcf_implied_cagr(ev_true, fcf0, wacc=wacc, terminal_g=tg, horizon_years=5)
+        self.assertIsNotNone(solved)
+        self.assertAlmostEqual(solved, g_true, places=3)
+
+    def test_piotroski_f_score_perfect_9(self):
+        rec = _make_clean_corp("TURN")
+        cfg = classify_archetype("TURN", rec["sector_raw"], rec["industry_raw"])
+        # Ensure all 9 signals positive: ROA>0, CFO>0, dROA>0, CFO>ROA, dLev<0, dLiq>0, no dilution, dGM>0, dTurn>0
+        rec["_series"]["rev"] = [12e9, 10e9, 9e9]
+        rec["_series"]["gp"] = [6.6e9, 5.0e9]
+        rec["_series"]["ni"] = [1.8e9, 1.2e9]
+        rec["_series"]["cfo"] = [2.4e9, 1.5e9]
+        rec["_series"]["ta"] = [11e9, 10.5e9, 10.4e9]
+        rec["_series"]["lt_debt"] = [1.5e9, 2.2e9]
+        rec["_series"]["ca"] = [5.0e9, 4.0e9]
+        rec["_series"]["cl"] = [2.0e9, 2.1e9]
+        rec["_series"]["shares"] = [490e6, 500e6]
+        self.assertEqual(compute_piotroski_f_score(rec, cfg), 9)
+
+    def test_multi_playbook_fusion_modes_and_diversity_caps(self):
+        # Build 12 synthetic stocks across archetypes & regions (US + HK)
+        recs = []
+        # 3 semi names (to test max_per_archetype=1 deduplication!)
+        recs.append(_make_clean_corp("KLAC", sector="Technology", industry="Semiconductor Equipment & Materials", mcap=100e9, ebit=4.0e9, ni=3.3e9, cfo=3.8e9, rev_growth=0.22, fwd_pe=16.0, stage2_rules=7, weighted_rs=0.45))
+        recs.append(_make_clean_corp("AMAT", sector="Technology", industry="Semiconductor Equipment & Materials", mcap=95e9, ebit=3.9e9, ni=3.2e9, cfo=3.7e9, rev_growth=0.21, fwd_pe=16.5, stage2_rules=7, weighted_rs=0.44))
+        recs.append(_make_clean_corp("LRCX", sector="Technology", industry="Semiconductor Equipment & Materials", mcap=85e9, ebit=3.1e9, ni=2.5e9, cfo=2.9e9, rev_growth=0.18, fwd_pe=19.0, stage2_rules=6, weighted_rs=0.35))
+        # Balanced compounder + value + growth + timing star
+        recs.append(_make_clean_corp("STAR", sector="Industrials", industry="Specialty Industrial Machinery", mcap=60e9, ebit=3.5e9, ni=2.8e9, cfo=3.4e9, rev_growth=0.20, fwd_pe=14.0, stage2_rules=7, weighted_rs=0.40))
+        # HKEX consumer stock (to test region_min_quota={"HK": 1})
+        recs.append(_make_clean_corp("2020.HK", sector="Consumer Cyclical", industry="Apparel Manufacturing", region="HK", mcap=30e9, ebit=1.8e9, ni=1.4e9, cfo=1.7e9, rev_growth=0.13, fwd_pe=13.5, stage2_rules=5, weighted_rs=0.20))
+        # Expensive sucker-yield dividend trap
+        trap = _make_clean_corp("TRAP", sector="Consumer Defensive", industry="Packaged Foods", mcap=20e9, ebit=1.0e9, ni=0.7e9, cfo=0.8e9, capex=0.3e9, rev_growth=0.01, fwd_pe=22.0, div_yield=0.075, stage2_rules=1, weighted_rs=-0.25)
+        trap["ret_12m"] = -0.22
+        trap["fcf_dividend_payout"] = 1.20
+        recs.append(trap)
+        # 6 more diversified peers so cross-sectional stats & OLS fit cleanly
+        for idx, (sym, sec, ind, gr, pe) in enumerate([
+            ("V", "Financial Services", "Credit Services", 0.14, 23.0),
+            ("CRWD", "Technology", "Software - Infrastructure", 0.28, 45.0),
+            ("LIN", "Basic Materials", "Specialty Chemicals", 0.10, 24.0),
+            ("CAT", "Industrials", "Farm & Heavy Construction Machinery", 0.09, 15.0),
+            ("COST", "Consumer Defensive", "Discount Stores", 0.09, 36.0),
+            ("XOM", "Energy", "Oil & Gas Integrated", 0.05, 11.0),
+        ]):
+            recs.append(_make_clean_corp(sym, sector=sec, industry=ind, rev_growth=gr, fwd_pe=pe, stage2_rules=5, weighted_rs=0.10 + 0.03 * idx))
+
+        # Attach archetype + derived metrics
+        for r in recs:
+            cfg = classify_archetype(r["ticker"], r["sector_raw"], r["industry_raw"])
+            r["archetype_id"] = cfg.archetype_id
+            r["gics_sector"] = cfg.gics_sector
+            r["forensic_flag_count"] = 0
+            r["sloan_accruals"] = -0.02
+            r.update(compute_archetype_derived_metrics(r, cfg))
+
+        df = pd.DataFrame(recs)
+        all_pbs = ["compounder", "deep_value", "garp_growth", "multifactor_rich_cheap", "timing_catalyst", "defensive_income", "short_avoid"]
+        scored_df, pb_out = run_playbooks(df, all_pbs)
+
+        # Verify TRAP fails defensive_income sucker-yield filter
+        trap_idx = scored_df.index[scored_df["ticker"] == "TRAP"][0]
+        self.assertFalse(bool(pb_out["defensive_income"].filter_passed.loc[trap_idx]))
+
+        # Test all 4 fusion modes execute cleanly
+        weights = {"compounder": 0.35, "deep_value": 0.25, "garp_growth": 0.20, "timing_catalyst": 0.20}
+        for mode in ("gated_ensemble", "integrated_cdf", "rrf", "weighted_z"):
+            fres = run_multi_playbook_fusion(
+                df=scored_df,
+                playbook_results=pb_out,
+                filter_playbooks=["compounder", "garp_growth"] if mode == "gated_ensemble" else [],
+                rank_weights=weights,
+                fusion_mode=mode,  # type: ignore[arg-type]
+                min_filter_passes=1 if mode == "gated_ensemble" else None,
+                max_per_archetype=1,
+                region_min_quota={"HK": 1},
+                top_n=5,
+            )
+            self.assertEqual(len(fres.finalists_df), 5)
+            # Enforce max_per_archetype=1: at most 1 semis_wfe name in top 5!
+            semi_cnt = (fres.finalists_df["archetype_id"] == "semis_wfe").sum()
+            self.assertLessEqual(semi_cnt, 1)
+            # Enforce HK region quota!
+            self.assertIn("2020.HK", fres.finalists_df["ticker"].tolist())
+
+    def test_presets_valid_and_complete(self):
+        self.assertEqual(len(PRESETS), 6)
+        for pid, pcfg in PRESETS.items():
+            self.assertEqual(pid, pcfg.preset_id)
+            self.assertGreater(sum(pcfg.rank_weights.values()), 0.99)
+
+
+if __name__ == "__main__":
+    unittest.main()
