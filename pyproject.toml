@@ -1,6 +1,6 @@
 [project]
 name = "simple-equity-screener"
-version = "0.2.0"
+version = "0.2.1"
 description = "Modular 4-layer, 51-archetype, multi-playbook institutional equity screener and AI agent skill built on 100% free open public data."
 readme = "README.md"
 license = { file = "LICENSE" }

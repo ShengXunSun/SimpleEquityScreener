@@ -111,6 +111,14 @@ uv run python .agents/skills/equity-screener/scripts/run_screen.py \
   --preset forensic_short_hunt --top-n 10
 ```
 
+Audit a **single target ticker across all 7 playbooks** inside a peer universe (e.g., HKEX stocks benchmarked against Hang Seng `^HSI`):
+```bash
+uv run python .agents/skills/equity-screener/scripts/run_screen.py \
+  --universe examples/sample_universe.json --benchmark "^HSI" \
+  --rank-playbooks "compounder:0.20,deep_value:0.16,garp_growth:0.20,multifactor_rich_cheap:0.16,timing_catalyst:0.16,defensive_income:0.12" \
+  --fusion-mode integrated_cdf --top-n 40 --max-per-archetype 40 --edgar-top-k 0
+```
+
 ---
 
 ## Using `equity-screener` as an AI Agent Skill
@@ -122,9 +130,10 @@ This repository packages the screener as a portable Agent Skill at [`.agents/ski
 - **Global (machine-wide):** Copy `.agents/skills/equity-screener/` into your global skills directory (e.g., `~/.gemini/config/skills/equity-screener/`).
 
 ### Example Prompts in Chat
-- *"Use `equity-screener` on `examples/sample_universe.json` with the `secular_compounder_growth` preset and cap at 1 stock per archetype."*
-- *"Screen `AAPL,MSFT,NVDA,KLAC,V,MA,JPM,PGR,LLY,COST,XOM,LIN` using `deep_value` as a filter, then rank jointly on `deep_value`, `compounder`, and `timing_catalyst` with `rrf`."*
-- *"Run `forensic_short_hunt` on this ticker list and highlight any Beneish, Montier, SBC dilution, or 10-K Lazy Prices red flags."*
+- *"Use `/equity-screener` on `examples/sample_universe.json` with the `secular_compounder_growth` preset and cap at 1 stock per archetype."*
+- *"Screen HKEX large-caps against `^HSI` for cheap bargains that aren't value traps (`deep_value_catalyst`) plus fast-growing GARP compounders (`garp_growth`), and explain every forensic warning in plain English."*
+- *"Test whether `1810.HK` (or `NVDA`) triggers any `WARN` flags or fails any of the 7 playbooks, and explain what each triggered score implies."*
+- *"Run `forensic_short_hunt` on this watchlist and unpack any Beneish, Dechow, Montier, SBC dilution, or 10-K Lazy Prices red flags."*
 
 ---
 
@@ -177,6 +186,26 @@ Generic ratios (`EV/EBITDA`, `Net Debt/EBITDA`, `Altman Z-Score`, `Beneish M-Sco
 
 ---
 
+## Plain-English Forensic & Audit Interpretation (Layer 2)
+
+Every run automatically translates triggered hard kills, triangulated forensic flags, and data/cyclical warnings into plain English inside **`forensic_report.md`** (`Detailed Forensic & Audit Notes`) and **`screening_results.json`** (`forensic_audit_explanations`), linking each observed score to its baseline, real-world risk, benign false positives, and primary-filing verification step (full specification in [`references/forensic-gates.md`](.agents/skills/equity-screener/references/forensic-gates.md)):
+
+| Signal / Warning | Normal Baseline | Alert Cutoff | What Exceeding It Implies |
+| :--- | :--- | :--- | :--- |
+| **Beneish M-Score** | Clean mean `≈ -2.22` | `> -1.78` | Potential earnings manipulation via receivables spikes, margin compression, soft-asset bloat, or high accruals. |
+| **Dechow F-Score** | Average firm `= 1.00` | `> 1.85` (`> 2.45` high) | Relative odds (`X×` average firm) of an SEC-style material misstatement (e.g., `2.12` ≈ `2.12×` average risk). |
+| **Montier C-Score** | `0–2 / 6` | `≥ 5 / 6` | Multiple simultaneous "cooking the books" signals (NI > CFO, rising DSO/DIO, rising other current assets, slower depreciation). |
+| **Hirshleifer NOA/TA** | `< 0.65` | `> 0.85` | Cumulative non-cash accounting profits piled onto the balance sheet (check for capital-intensive or HKFRS JV structures). |
+| **Altman Z / Z''** | Safe `> 2.99` (mfg) / `> 2.60` | `< 1.81` / `< 1.10` | Balance-sheet solvency distress zone across working capital, retained earnings, EBIT/Assets, and equity cushion. |
+| **Merton DD / CHS 12M** | Healthy `> 4.0σ` / `< 0.1%` | `< 1.5σ` / `> 1.5%` | Market-volatility & hybrid failure models flag elevated 12-month default risk (`< 1.0σ` & `> 2.5%` triggers hard kill). |
+| **10-K Lazy Prices Sim** | Unchanged `= 1.00` | `< 0.75` | Management rewrote `> 25%` of SEC 10-K Item 1A Risk Factors YoY—often preceding operational or legal shocks. |
+| **`PEAK_CYCLE_MARGIN`** | Within `1.35×` median | `OpM > 1.35×` median | Trailing multiples look artificially cheap near cyclical peak margins; value on normalized mid-cycle earnings. |
+| **`INVENTORY_BLOAT`** | Inv ≤ Rev growth | `ΔInv − ΔRev > 5%` (`10%` Semis) | Inventory outpacing sales—verify firm-order backlog vs. slowing end-demand or markdown risk. |
+
+*Triangulation policy (`--forensic-strictness balanced`):* **`≥ 3`** independent flags = `FAIL_TRIANGULATED`; **`1–2`** flags = `WARN` (surfaced with full plain-English context rather than silently dropped).
+
+---
+
 ## Generated Output Artifacts
 
 Every run writes 4 clean files into `--output-dir` (default `./screener_output/`):
@@ -184,7 +213,7 @@ Every run writes 4 clean files into `--output-dir` (default `./screener_output/`
 1. **`screening_funnel.md`** — Layer 1 → Layer 2 → Layer 3 attrition counts, hard-kill breakdown, approved finalist table, and diversity skips.
 2. **`playbook_matrix.md`** — Top 25 contenders side-by-side showing every active playbook's pass/fail badge (`✓`/`✗`), CDF score, intra-universe rank, top-25% consensus count, and Pass-2 EDGAR/FDIC signals (`rDCF`, `Piotroski F`, `Mohanram G`, `Rev30d`, `Form4`, `CET1`, `10KSim`).
 3. **`forensic_report.md`** — Full Layer 2 scorecard (`Beneish M`, `Dechow F`, `Montier C`, `NOA/TA`, `Merton DD`, `CHS 12M`, `SBC/Rev`, `10-K Sim`), hard kills, triangulated exclusions, and a **`Detailed Forensic & Audit Notes` plain-English explanation section** translating every triggered score, warning, and rejection into what it implies relative to baselines/cutoffs and what to verify in filings.
-4. **`screening_results.json`** — Complete machine-readable payload for downstream pipelines.
+4. **`screening_results.json`** — Complete machine-readable payload (including `playbook_diagnostics` and `forensic_audit_explanations`) for downstream pipelines.
 
 ---
 
@@ -211,7 +240,7 @@ Every run writes 4 clean files into `--output-dir` (default `./screener_output/`
 
 ## Open-Data Scope, Documented Proxies & Extending to Paid APIs
 
-Everything works out of the box at **\$0 cost**. Where free public feeds lack proprietary non-GAAP or footnote tables, the engine computes transparent proxies and tags them in JSON/Markdown outputs:
+Everything works out of the box at **$0 cost**. Where free public feeds lack proprietary non-GAAP or footnote tables, the engine computes transparent proxies and tags them in JSON/Markdown outputs:
 
 - **REITs:** Statement-derived `FFO Proxy (NI + D&A)` & `AFFO Proxy (FFO − CapEx)` instead of proprietary Nareit AFFO / Same-Store NOI / Private NAV.
 - **SaaS:** Total Revenue Growth + `True FCF ex-SBC` for Rule of 40 / Rule of X (non-GAAP `ARR` & `NRR %` must be checked in filings).
